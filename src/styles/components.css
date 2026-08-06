@@ -404,6 +404,34 @@
   gap: var(--space-4);
 }
 
+.modal--wide {
+  max-width: 760px;
+}
+
+.game-preview {
+  height: 480px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #fff;
+}
+
+.game-preview iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.passage-box {
+  margin: 0;
+  padding: var(--space-4);
+  border-left: 3px solid var(--c-primary);
+  background: var(--c-surface-2);
+  border-radius: var(--radius-sm);
+  font-style: italic;
+  line-height: 1.6;
+}
+
 .modal__head {
   display: flex;
   align-items: flex-start;

@@ -1,16 +1,21 @@
 /**
  * archiveView.js - 📚 Geçmiş Ders Arşivi
  * ---------------------------------------------------------------------------
- * Kaydedilmiş ders planlarını listeler, filtreler, düzenler ve
- * öğretmen geri bildirimi (feedback + rating) alır.
+ * Kaydedilmiş ders planlarını listeler, filtreler; bir karta tıklandığında
+ * içeriği zaman çizelgeli olarak gösterir ve satır içi (inline) düzenlemeye
+ * açar. Öğretmen geri bildirimi (feedback + puan), agentEngine'in yeni ders
+ * planı üretirken dikkate aldığı "feedback loop"u besler (bkz. studioView.js).
  */
 
 import { setHTML, qs, esc, toast, formatDate } from '../dom.js';
+import { normalizePlan } from '../../agentEngine.js';
+import { renderTimelineHTML } from '../lessonCard.js';
+import { renderLessonEditFormHTML, readLessonEditForm } from '../lessonEditForm.js';
 import * as lessons from '../../services/lessonService.js';
 
 export const meta = {
   title: 'Geçmiş Ders Arşivi',
-  subtitle: 'Oluşturulan dersleri filtreleyin, düzenleyin ve puanlayın.',
+  subtitle: 'Oluşturulan dersleri filtreleyin, detaylarını görün ve düzenleyin.',
 };
 
 export async function render(root) {
@@ -19,6 +24,9 @@ export async function render(root) {
   const search = qs('#archive-search', root);
   const grade = qs('#archive-grade', root);
   const rating = qs('#archive-rating', root);
+
+  /** Son çekilen kayıtlar - kart genişletme/düzenleme burada arar (yeniden fetch etmez). */
+  let currentLessons = [];
 
   search.addEventListener('input', debounce(refresh, 250));
   grade.addEventListener('change', refresh);
@@ -37,15 +45,15 @@ export async function render(root) {
     list.innerHTML = `<div class="empty">Yükleniyor…</div>`;
 
     try {
-      const data = await lessons.listLessons({
+      currentLessons = await lessons.listLessons({
         search: search.value,
         gradeLevel: grade.value ? Number(grade.value) : undefined,
         minRating: rating.value ? Number(rating.value) : undefined,
       });
 
-      qs('#archive-count', root).textContent = `${data.length} ders`;
+      qs('#archive-count', root).textContent = `${currentLessons.length} ders`;
 
-      if (!data.length) {
+      if (!currentLessons.length) {
         list.innerHTML = `
           <div class="empty">
             <span class="empty__icon">🗂️</span>
@@ -55,7 +63,7 @@ export async function render(root) {
         return;
       }
 
-      list.innerHTML = `<div class="grid grid--2">${data.map(lessonCard).join('')}</div>`;
+      list.innerHTML = `<div class="grid grid--2">${currentLessons.map(lessonCardShell).join('')}</div>`;
       bindCardEvents(list);
     } catch (error) {
       console.error(error);
@@ -64,6 +72,23 @@ export async function render(root) {
   }
 
   function bindCardEvents(scope) {
+    // Detaylar / Düzenle aç-kapa
+    scope.querySelectorAll('[data-toggle-expand]').forEach((button) =>
+      button.addEventListener('click', () => {
+        const card = button.closest('.lesson-card');
+        const lesson = currentLessons.find((item) => item.id === card.dataset.lessonId);
+        const expandEl = qs('.lesson-card__expand', card);
+        if (!expandEl.hidden) {
+          expandEl.hidden = true;
+          button.textContent = '🔍 Detaylar / Düzenle';
+          return;
+        }
+        expandEl.hidden = false;
+        button.textContent = '🔼 Detayları Gizle';
+        renderViewMode(expandEl, lesson, card);
+      })
+    );
+
     // Yıldız puanlama
     scope.querySelectorAll('[data-rate]').forEach((star) =>
       star.addEventListener('click', async () => {
@@ -86,26 +111,9 @@ export async function render(root) {
         const value = qs('textarea', form).value.trim();
         try {
           await lessons.saveFeedback(id, { feedback: value });
-          toast('Geri bildirim kaydedildi.', 'success');
+          toast('Geri bildirim kaydedildi. Yeni derslerde bu dönüt dikkate alınacak.', 'success');
         } catch (error) {
           toast(`Kaydedilemedi: ${error.message}`, 'error');
-        }
-      })
-    );
-
-    // Başlık / süre düzenleme
-    scope.querySelectorAll('[data-edit]').forEach((button) =>
-      button.addEventListener('click', async () => {
-        const id = button.dataset.edit;
-        const current = button.dataset.title;
-        const title = prompt('Ders başlığı:', current);
-        if (title == null || title.trim() === '' || title === current) return;
-        try {
-          await lessons.updateLesson(id, { title: title.trim() });
-          toast('Ders güncellendi.', 'success');
-          await refresh();
-        } catch (error) {
-          toast(`Güncellenemedi: ${error.message}`, 'error');
         }
       })
     );
@@ -124,12 +132,61 @@ export async function render(root) {
       })
     );
   }
+
+  function renderViewMode(container, lesson, card) {
+    const plan = normalizePlan(lesson.presentation_flow || {});
+    container.innerHTML = `
+      <div class="stack">
+        ${renderTimelineHTML(plan)}
+        <div class="form-actions">
+          <button class="btn btn--primary" type="button" data-edit-mode>✏️ Düzenle</button>
+        </div>
+      </div>`;
+
+    qs('[data-edit-mode]', container).addEventListener('click', () =>
+      renderEditMode(container, lesson, card)
+    );
+  }
+
+  function renderEditMode(container, lesson, card) {
+    container.innerHTML = renderLessonEditFormHTML(lesson);
+    const form = qs('#lesson-edit-form', container);
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const submitBtn = qs('button[type="submit"]', form);
+      submitBtn.disabled = true;
+      submitBtn.textContent = '⏳ Kaydediliyor…';
+
+      try {
+        const patch = readLessonEditForm(form);
+        const updated = await lessons.updateLesson(lesson.id, patch);
+        Object.assign(lesson, updated);
+        qs('.lesson-card__title', card).textContent = updated.title;
+        toast('Ders güncellendi.', 'success');
+        renderViewMode(container, lesson, card);
+      } catch (error) {
+        console.error(error);
+        toast(`Güncellenemedi: ${error.message}`, 'error');
+        submitBtn.disabled = false;
+        submitBtn.textContent = '💾 Değişiklikleri Kaydet';
+      }
+    });
+
+    qs('[data-cancel-edit]', container).addEventListener('click', () =>
+      renderViewMode(container, lesson, card)
+    );
+  }
 }
 
-function lessonCard(lesson) {
+function lessonCardShell(lesson) {
   return `
-    <article class="lesson-card">
-      <div class="lesson-card__title">${esc(lesson.title)}</div>
+    <article class="lesson-card" data-lesson-id="${esc(lesson.id)}">
+      <div class="row">
+        <div class="lesson-card__title">${esc(lesson.title)}</div>
+        <span class="spacer"></span>
+        <button class="btn btn--sm" type="button" data-toggle-expand>🔍 Detaylar / Düzenle</button>
+      </div>
 
       <div class="lesson-card__meta">
         ${lesson.grade_level ? `<span class="pill pill--primary">${esc(lesson.grade_level)}. sınıf</span>` : ''}
@@ -152,16 +209,18 @@ function lessonCard(lesson) {
         </span>
       </div>
 
+      <div class="lesson-card__expand" hidden></div>
+
       <form class="stack" data-feedback-form="${esc(lesson.id)}">
         <div class="field">
-          <label class="field__label">Öğretmen geri bildirimi</label>
-          <textarea class="textarea" placeholder="Derste ne iyi gitti, ne değişmeli?">${esc(
+          <label class="field__label">Ders Sonrası Öğretmen Notu / Feedback</label>
+          <textarea class="textarea" placeholder="Örn: Listening metni 7-A sınıfına zor geldi, süre yetmedi.">${esc(
             lesson.teacher_feedback ?? ''
           )}</textarea>
+          <span class="field__hint">Bu dönüt, aynı sınıf için yeni ders planı üretilirken agent'a otomatik hatırlatılır.</span>
         </div>
         <div class="lesson-card__actions">
           <button class="btn btn--sm btn--primary" type="submit">Geri Bildirimi Kaydet</button>
-          <button class="btn btn--sm" type="button" data-edit="${esc(lesson.id)}" data-title="${esc(lesson.title)}">Düzenle</button>
           <button class="btn btn--sm btn--danger" type="button" data-delete="${esc(lesson.id)}">Sil</button>
         </div>
       </form>

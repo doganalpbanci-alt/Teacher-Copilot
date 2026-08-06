@@ -10,6 +10,7 @@
 import { supabase, hasSupabase, TABLES, MATERIAL_TYPES } from '../supabaseClient.js';
 import { config } from '../config.js';
 import { localStore } from './localStore.js';
+import { downloadJSON } from '../utils/download.js';
 
 const TABLE = TABLES.MATERIALS;
 
@@ -113,15 +114,7 @@ export function buildHubPayload(materials, lesson) {
  * @param {string} [filename]
  */
 export function downloadPayload(payload, filename = 'hub-export.json') {
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {
-    type: 'application/json',
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
+  downloadJSON(payload, filename);
 }
 
 export { MATERIAL_TYPES };

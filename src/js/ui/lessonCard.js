@@ -16,6 +16,9 @@ const STEPS = [
 ];
 
 /**
+ * Studio'daki üretim sonucu için: başlık/meta + zaman çizelgesi + kaydet/
+ * dışa aktar/materyal üretici aksiyonlarının tamamını içeren tam kart.
+ *
  * @param {object} plan normalizePlan() çıktısı (bkz. agentEngine.js)
  * @param {{ gradeLevel?: number, unitTitle?: string, duration?: number }} [meta]
  * @returns {string} HTML
@@ -34,27 +37,50 @@ export function renderLessonCardHTML(plan, meta = {}) {
         </div>
       </header>
 
-      ${
-        plan.target_outcomes.length
-          ? `
-        <div class="field">
-          <span class="field__label">🎯 Hedef Kazanımlar</span>
-          <ul class="outcome-list">
-            ${plan.target_outcomes.map((outcome) => `<li>${esc(outcome)}</li>`).join('')}
-          </ul>
-        </div>`
-          : ''
-      }
-
-      <div class="lesson-timeline">
-        ${STEPS.map((step) => renderStep(step, plan[step.key])).join('')}
-      </div>
+      ${renderTimelineHTML(plan)}
 
       <div class="form-actions">
         <button class="btn btn--primary" type="button" id="btn-save-plan">💾 Supabase'e Kaydet</button>
         <button class="btn" type="button" id="btn-copy-plan">📋 JSON Kopyala</button>
+        <button class="btn" type="button" id="btn-export-plan">⬇️ Dışa Aktar (JSON)</button>
+      </div>
+
+      <div class="field">
+        <span class="field__label">🧪 Materyal Üret</span>
+        <div class="form-actions">
+          <button class="btn" type="button" id="btn-gen-game">🎮 HTML5 Oyun Kodu Üret</button>
+          <button class="btn" type="button" id="btn-gen-listening">🎧 Listening Metni Üret</button>
+          <button class="btn" type="button" id="btn-gen-visual">📺 Görsel &amp; Materyal Önerisi</button>
+        </div>
       </div>
     </article>
+  `;
+}
+
+/**
+ * Yalnızca hedef kazanımlar + zaman çizelgesi (aksiyon butonu yok). Arşivde
+ * salt-okunur görünüm için kullanılır - bkz. ui/views/archiveView.js.
+ *
+ * @param {object} plan normalizePlan() çıktısı
+ * @returns {string} HTML
+ */
+export function renderTimelineHTML(plan) {
+  return `
+    ${
+      plan.target_outcomes.length
+        ? `
+      <div class="field">
+        <span class="field__label">🎯 Hedef Kazanımlar</span>
+        <ul class="outcome-list">
+          ${plan.target_outcomes.map((outcome) => `<li>${esc(outcome)}</li>`).join('')}
+        </ul>
+      </div>`
+        : ''
+    }
+
+    <div class="lesson-timeline">
+      ${STEPS.map((step) => renderStep(step, plan[step.key])).join('')}
+    </div>
   `;
 }
 

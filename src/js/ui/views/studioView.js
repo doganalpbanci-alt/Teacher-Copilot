@@ -7,10 +7,16 @@
  */
 
 import { setHTML, qs, esc, toast } from '../dom.js';
+import { downloadJSON, slugify } from '../../utils/download.js';
 import { generateLessonPlan } from '../../agentEngine.js';
 import { hasApiKey } from '../../services/apiKeyStore.js';
 import { openApiSettingsModal } from '../apiSettingsModal.js';
 import { renderLessonCardHTML } from '../lessonCard.js';
+import {
+  openGameGeneratorModal,
+  openListeningGeneratorModal,
+  openVisualGeneratorModal,
+} from '../materialGeneratorModal.js';
 import * as curriculum from '../../services/curriculumService.js';
 import * as lessons from '../../services/lessonService.js';
 
@@ -36,6 +42,7 @@ export async function render(root) {
   let curriculumPlans = [];
   let lastPlan = null;
   let lastMeta = null;
+  let lastSavedLessonId = null;
 
   gradeSelect.addEventListener('change', loadUnits);
   form.addEventListener('submit', handleGenerate);
@@ -76,6 +83,29 @@ export async function render(root) {
     ];
   }
 
+  /**
+   * Agent'ın "geçmiş dönütleri dikkate al" kuralına beslemek üzere, aynı
+   * sınıf için daha önce girilmiş öğretmen geri bildirimlerini toplar
+   * (aynı ünitedekiler öncelikli, en fazla 5 kayıt).
+   */
+  async function pastFeedbackFor(gradeLevel, unitTitle) {
+    try {
+      const all = await lessons.listLessons({ gradeLevel });
+      const withFeedback = all.filter((lesson) => lesson.teacher_feedback?.trim());
+      const sameUnit = withFeedback.filter((lesson) => lesson.unit_title === unitTitle);
+      const rest = withFeedback.filter((lesson) => lesson.unit_title !== unitTitle);
+      return [...sameUnit, ...rest].slice(0, 5).map((lesson) => ({
+        title: lesson.title,
+        unit_title: lesson.unit_title,
+        rating: lesson.rating,
+        feedback: lesson.teacher_feedback,
+      }));
+    } catch (error) {
+      console.error(error);
+      return [];
+    }
+  }
+
   async function handleGenerate(event) {
     event.preventDefault();
 
@@ -107,18 +137,26 @@ export async function render(root) {
       </article>`;
 
     try {
+      const pastFeedback = await pastFeedbackFor(gradeLevel, unitTitle);
       const plan = await generateLessonPlan({
         gradeLevel,
         unitTitle,
         duration,
         teacherNote,
         learningOutcomes: outcomesForUnit(gradeLevel, unitTitle),
+        pastFeedback,
       });
 
       lastPlan = plan;
       lastMeta = { gradeLevel, unitTitle, duration };
+      lastSavedLessonId = null;
       renderPlan();
-      toast('Ders planı üretildi.', 'success');
+      toast(
+        pastFeedback.length
+          ? `Ders planı üretildi (${pastFeedback.length} geçmiş geri bildirim dikkate alındı).`
+          : 'Ders planı üretildi.',
+        'success'
+      );
     } catch (error) {
       console.error(error);
       outputContainer.innerHTML = `<div class="alert alert--warn"><span class="alert__icon">⚠️</span><span>${esc(error.message)}</span></div>`;
@@ -133,6 +171,18 @@ export async function render(root) {
     outputContainer.innerHTML = renderLessonCardHTML(lastPlan, lastMeta);
     qs('#btn-save-plan', outputContainer).addEventListener('click', handleSave);
     qs('#btn-copy-plan', outputContainer).addEventListener('click', handleCopy);
+    qs('#btn-export-plan', outputContainer).addEventListener('click', () =>
+      downloadJSON(lastPlan, `ders-plani-${slugify(lastPlan.title)}.json`)
+    );
+    qs('#btn-gen-game', outputContainer).addEventListener('click', () =>
+      openGameGeneratorModal(lastPlan, lastMeta, () => lastSavedLessonId)
+    );
+    qs('#btn-gen-listening', outputContainer).addEventListener('click', () =>
+      openListeningGeneratorModal(lastPlan, lastMeta, () => lastSavedLessonId)
+    );
+    qs('#btn-gen-visual', outputContainer).addEventListener('click', () =>
+      openVisualGeneratorModal(lastPlan, lastMeta, () => lastSavedLessonId)
+    );
   }
 
   async function handleSave() {
@@ -151,7 +201,8 @@ export async function render(root) {
         listening_script: lastPlan.practice.reading_listening_task || null,
         game_data: { recommended_hub_game: lastPlan.wrap_up_hub.recommended_hub_game || null },
       });
-      toast(`"${saved.title}" Supabase'e kaydedildi.`, 'success');
+      lastSavedLessonId = saved.id;
+      toast(`"${saved.title}" Supabase'e kaydedildi. Artık materyalleri derse bağlayabilirsiniz.`, 'success');
     } catch (error) {
       console.error(error);
       toast(`Kaydedilemedi: ${error.message}`, 'error');

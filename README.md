@@ -4,8 +4,9 @@ MEB müfredatı uyumlu **ders planlama ve materyal üretim asistanı**.
 HTML / CSS / vanilla JS tabanlı, modüler bir arayüz; veri katmanı **Supabase** üzerinde çalışır.
 İleride **Proje A (Classroom Hub)** veritabanı ile entegre olacak şekilde tasarlanmıştır.
 
-> **Durum:** v0.2.0. Güvenlik yapılandırması, veritabanı şeması, veri erişim katmanı,
-> UI iskeleti ve **Pedagojik Ders Planlayıcı Agent Engine** hazır.
+> **Durum:** v0.3.0. Güvenlik yapılandırması, veritabanı şeması, veri erişim katmanı,
+> UI iskeleti, **Pedagojik Ders Planlayıcı Agent Engine**, PDF metin ayıklama, 3 materyal
+> alt-üreticisi (oyun/dinleme/görsel) ve arşivde satır içi düzenleme + feedback loop hazır.
 
 ---
 
@@ -22,6 +23,13 @@ HTML / CSS / vanilla JS tabanlı, modüler bir arayüz; veri katmanı **Supabase
   ağ isteklerinde görünür durumdadır (paylaşılan/ortak cihazlarda kullanılmamalıdır). İleride bir
   backend/serverless katmana geçildiğinde `agentEngine.js` içindeki tek bir fonksiyon değiştirilerek
   anahtar sunucu tarafına taşınabilir.
+- **Agent'ın ürettiği oyun kodu sandbox'lanır:** "🎮 HTML5 Oyun Kodu Üret" ile üretilen HTML/JS,
+  `allow-same-origin` OLMADAN yalnızca `sandbox="allow-scripts"` ile bir `<iframe>` içinde
+  çalıştırılır (bkz. `ui/materialGeneratorModal.js`). Bu, üretilen kodu opak bir origin'e
+  hapseder; sayfanın `localStorage`'ına (OpenAI anahtarı dahil) veya DOM'una erişemez.
+- **MEB kitap PDF'leri hiçbir yere yüklenmez:** Metin, `pdf.js` (CDN'den yüklenen üçüncü parti
+  kütüphane) ile tamamen tarayıcı içinde ayıklanır; veritabanına yalnızca ayıklanan düz metin
+  yazılır - dosyanın kendisi ne Supabase Storage'a ne başka bir yere gönderilir.
 
 ---
 
@@ -82,7 +90,7 @@ girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile t
     └── js/
         ├── config.js          # TEK ortam değişkeni (Supabase) okuma noktası
         ├── supabaseClient.js  # Supabase SDK singleton + tablo sabitleri
-        ├── agentEngine.js     # Pedagojik Ders Planlayıcı Agent Engine (OpenAI, BYOK)
+        ├── agentEngine.js     # Ana ders planı + 3 alt materyal üreticisi (OpenAI, BYOK)
         ├── app.js             # Router + navigasyon + bağlantı/anahtar rozetleri
         ├── services/          # Veri erişim katmanı (Supabase ⇄ localStore)
         │   ├── curriculumService.js
@@ -92,12 +100,15 @@ girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile t
         │   ├── apiKeyStore.js # OpenAI anahtarının localStorage katmanı (BYOK)
         │   └── localStore.js
         ├── utils/
-        │   └── fileParser.js  # CSV/JSON ayrıştırma, sütun eşleme
+        │   ├── fileParser.js  # CSV/JSON ayrıştırma, sütun eşleme, pdf.js metin ayıklama
+        │   └── download.js    # downloadJSON() + slugify() (JSON dışa aktarım)
         └── ui/
-            ├── dom.js               # DOM yardımcıları, toast, dropzone
-            ├── apiSettingsModal.js  # ⚙️ API Ayarları modalı
-            ├── lessonCard.js        # Agent çıktısının zaman çizelgeli kart render'ı
-            └── views/                # 4 ana sekme
+            ├── dom.js                     # DOM yardımcıları, toast, dropzone
+            ├── apiSettingsModal.js        # ⚙️ API Ayarları modalı
+            ├── materialGeneratorModal.js  # 🎮/🎧/📺 materyal üretici modalı (sandbox'lı oyun önizleme)
+            ├── lessonCard.js              # Zaman çizelgeli kart render'ı (Studio + Arşiv ortak)
+            ├── lessonEditForm.js          # Arşivde satır içi düzenleme formu
+            └── views/                      # 4 ana sekme
 ```
 
 ---
@@ -106,9 +117,9 @@ girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile t
 
 | Sekme | Durum |
 | --- | --- |
-| 📁 **Müfredat & MEB Kitapları** | CSV/JSON yıllık plan içe aktarma ✅ · PDF yükleme (Storage) ✅ · PDF metin çıkarma ⏳ |
-| 🪄 **Ders Planla (AI Studio)** | Sınıf/ünite/süre/not formu ✅ · Agent ile canlı JSON üretimi ✅ · Zaman çizelgeli kart ✅ · Supabase'e kaydet ✅ |
-| 📚 **Geçmiş Ders Arşivi** | Listeleme, filtre, arama, düzenleme, feedback + puanlama ✅ |
+| 📁 **Müfredat & MEB Kitapları** | CSV/JSON yıllık plan içe aktarma ✅ · PDF'ten tarayıcı içi metin ayıklama (pdf.js) ✅ |
+| 🪄 **Ders Planla (AI Studio)** | Form ✅ · Agent ile canlı JSON üretimi ✅ · Zaman çizelgeli kart ✅ · Supabase'e kaydet ✅ · 3 materyal alt-üreticisi ✅ |
+| 📚 **Geçmiş Ders Arşivi** | Listeleme, filtre, arama, satır içi düzenleme, feedback + puanlama ✅ |
 | 🎮 **Hub Materyal Bağlantısı** | Materyal listesi + payload üretimi + JSON dışa aktarım ✅ · Hub API push ⏳ |
 
 ### 🪄 Pedagojik Ders Planlayıcı Agent Engine
@@ -136,6 +147,38 @@ panelde ikonlu/zaman çizelgeli bir kart olarak görüntülenir → "💾 Supaba
 `game_data` da ayrıca eşlenir) yazılır. Agent çağrılmadan önce OpenAI anahtarı yoksa
 form otomatik olarak "⚙️ API Ayarları" penceresini açar.
 
+**Geri bildirim döngüsü (feedback loop):** Yeni bir ders üretilirken, aynı sınıf için
+Arşiv'de daha önce girilmiş öğretmen geri bildirimleri (`teacher_feedback`, aynı ünite
+öncelikli, en fazla 5 kayıt) otomatik olarak toplanıp agent'ın prompt'una eklenir; sistem
+talimatı, düşük puanlı/olumsuz dönütlerdeki sorunları yeni planda tekrarlamamasını söyler.
+
+### 🧪 Materyal Alt-Üreticileri (sub-agents)
+
+Üretilen ders kartının altındaki 3 buton, aynı `agentEngine.js` çağrı katmanını kullanarak
+plana özel (hedef kelimeler, dilbilgisi noktası, kazanımlar) ek materyaller üretir; her biri
+kendi modalinde önizlenip `materials` tablosuna kaydedilebilir veya `.json` olarak indirilebilir:
+
+| Buton | Çıktı | Kayıt tipi |
+| --- | --- | --- |
+| 🎮 HTML5 Oyun Kodu Üret | Çarkıfelek / eşleştirme / kelime avı - tek dosyalık, çalışan HTML/JS | `GAME` |
+| 🎧 Listening Metni Üret | Senaryo + 30-45 sn öğretmen okuma pasajı + 3 anlama sorusu | `LISTENING` |
+| 📺 Görsel & Materyal Önerisi | Google Görseller arama sorguları + tahta etkinliği önerileri | `SLIDE` |
+
+Materyal, ders henüz Supabase'e kaydedilmemişse `lesson_id: null` ile kaydedilir (bağlantısız);
+ders kaydedildikten sonra üretilen materyaller otomatik olarak o dersin `id`'sine bağlanır.
+
+**Oyun kodu güvenliği:** Üretilen HTML/JS, `sandbox="allow-scripts"` (allow-same-origin OLMADAN)
+bir `<iframe>` içinde çalıştırılır - opak origin sayesinde sayfanın `localStorage`'ına
+(OpenAI anahtarı dahil) veya üst pencereye erişemez.
+
+### 📄 PDF Metin Ayıklama
+
+**Müfredat & MEB Kitapları** sekmesinde bir PDF yüklendiğinde, `pdf.js` (CDN) dosyayı hiçbir
+yere göndermeden tarayıcı içinde işler ve metnini `#book-text` alanına doldurur; siz gözden
+geçirip "Metni Kaydet" dedikten sonra yalnızca bu düz metin `meb_books.extracted_text`
+sütununa yazılır. PDF'in kendisi Supabase Storage'a veya başka bir yere yüklenmez - bu,
+veritabanının PDF boyutlarıyla şişmesini önler.
+
 ### Yıllık plan CSV formatı
 
 Türkçe ve İngilizce başlıklar tanınır:
@@ -161,8 +204,8 @@ sinif,hafta,unite_no,unite_adi,kazanimlar
 
 ## 🛣️ Sonraki adımlar
 
-1. `pdf.js` ile MEB kitap PDF'lerinden otomatik metin çıkarma.
-2. Classroom Hub (Proje A) API entegrasyonu ile materyal push.
-3. Supabase Auth + kullanıcı bazlı RLS politikaları.
-4. Agent anahtarını sunucu tarafına taşıyan bir backend/serverless proxy (BYOK riskini ortadan kaldırmak için).
-5. Arşivdeki kayıtlı derslerin de aynı zaman çizelgeli kartla (bkz. `ui/lessonCard.js`) görüntülenmesi.
+1. Classroom Hub (Proje A) API entegrasyonu ile materyal push (şu an yalnızca JSON dışa aktarım var).
+2. Supabase Auth + kullanıcı bazlı RLS politikaları.
+3. Agent anahtarını sunucu tarafına taşıyan bir backend/serverless proxy (BYOK riskini ortadan kaldırmak için).
+4. Taranmış (görsel tabanlı, metin katmanı olmayan) PDF'ler için OCR desteği - şu an yalnızca
+   metin katmanı olan PDF'lerden ayıklama yapılabiliyor.
