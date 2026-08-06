@@ -182,6 +182,11 @@
   cursor: default;
 }
 
+.unit-stepper__item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .unit-stepper__no {
   display: grid;
   place-items: center;

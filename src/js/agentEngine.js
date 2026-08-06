@@ -715,6 +715,8 @@ export async function runUnitPipeline(input) {
   let plan = null;
   let critique = null;
   let revisionNotes = null;
+  let bestPlan = null;
+  let bestCritique = null;
 
   for (let attempt = 1; attempt <= maxRevisions + 1; attempt += 1) {
     try {
@@ -752,6 +754,11 @@ export async function runUnitPipeline(input) {
       throw error;
     }
 
+    if (!bestCritique || critique.score > bestCritique.score) {
+      bestPlan = plan;
+      bestCritique = critique;
+    }
+
     if (critique.approved) {
       emit(
         'AG-3',
@@ -772,11 +779,15 @@ export async function runUnitPipeline(input) {
       );
       revisionNotes = critique.revision_instructions || issuesText;
     } else {
+      // Son deneme de reddedildi: tüm denemeler arasında en yüksek puanlı olanı kullan
+      // (bu illa ki SON deneme olmak zorunda değil - örn. 2. deneme 78, 3. deneme 65 alırsa 2. deneme kazanır).
+      plan = bestPlan;
+      critique = bestCritique;
       emit(
         'AG-3',
         'Pedagogical Critic',
         'warn',
-        `Maksimum revizyon sayısına ulaşıldı (Puan: ${critique.score}/100). En iyi versiyon kullanılıyor: ${issuesText}`
+        `Maksimum revizyon sayısına ulaşıldı. En iyi versiyon kullanılıyor (Puan: ${critique.score}/100): ${issuesText}`
       );
     }
   }

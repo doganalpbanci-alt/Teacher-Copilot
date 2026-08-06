@@ -24,6 +24,15 @@ import { createMaterial } from '../services/materialService.js';
 
 let modalEl = null;
 
+/**
+ * Üç üretici de aynı modal gövdesini (module-level `body`) paylaşır. Kullanıcı
+ * bir üretim devam ederken modalı kapatıp BAŞKA bir üretici açarsa, eski
+ * üretimin async sonucu geldiğinde artık ekranda olanı ezmemesi için her
+ * `openModal()` çağrısı yeni bir token alır; yalnızca en güncel token'a sahip
+ * oturum `body.innerHTML`'i güncelleyebilir.
+ */
+let activeToken = 0;
+
 function ensureModal() {
   if (modalEl) return modalEl;
 
@@ -50,7 +59,8 @@ function openModal(titleText) {
   qs('#material-gen-title', modal).textContent = titleText;
   const body = qs('#material-gen-body', modal);
   modal.classList.add('is-open');
-  return body;
+  const token = ++activeToken;
+  return { body, token, isStale: () => token !== activeToken };
 }
 
 // ===========================================================================
@@ -63,7 +73,7 @@ function openModal(titleText) {
  * @param {() => string|null} getLessonId kaydedilmişse mevcut ders id'sini döner
  */
 export function openGameGeneratorModal(plan, meta, getLessonId) {
-  const body = openModal('🎮 HTML5 Oyun Kodu Üret');
+  const { body, isStale } = openModal('🎮 HTML5 Oyun Kodu Üret');
   renderSelector();
 
   function renderSelector() {
@@ -89,15 +99,23 @@ export function openGameGeneratorModal(plan, meta, getLessonId) {
 
   async function runGeneration(gameType) {
     body.innerHTML = loadingHTML('Oyun kodu üretiliyor… (biraz uzun sürebilir)');
+    let game;
     try {
-      const game = await generateGameCode({ plan, gradeLevel: meta.gradeLevel, gameType });
-      if (!game.html) throw new Error('Agent oyun kodu üretmedi. Lütfen tekrar deneyin.');
-      renderResult(game);
+      game = await generateGameCode({ plan, gradeLevel: meta.gradeLevel, gameType });
     } catch (error) {
+      if (isStale()) return; // kullanıcı bu arada modalı kapatıp başka bir üretici açtı
       console.error(error);
       body.innerHTML = errorHTML(error.message);
       qs('#material-gen-retry', body).addEventListener('click', renderSelector);
+      return;
     }
+    if (isStale()) return;
+    if (!game.html) {
+      body.innerHTML = errorHTML('Agent oyun kodu üretmedi. Lütfen tekrar deneyin.');
+      qs('#material-gen-retry', body).addEventListener('click', renderSelector);
+      return;
+    }
+    renderResult(game);
   }
 
   function renderResult(game) {
@@ -137,15 +155,17 @@ export function openGameGeneratorModal(plan, meta, getLessonId) {
  * @param {() => string|null} getLessonId
  */
 export function openListeningGeneratorModal(plan, meta, getLessonId) {
-  const body = openModal('🎧 Listening Metni Üret');
+  const { body, isStale } = openModal('🎧 Listening Metni Üret');
   runGeneration();
 
   async function runGeneration() {
     body.innerHTML = loadingHTML('Dinleme materyali üretiliyor…');
     try {
       const material = await generateListeningMaterial({ plan, gradeLevel: meta.gradeLevel });
+      if (isStale()) return;
       renderResult(material);
     } catch (error) {
+      if (isStale()) return;
       console.error(error);
       body.innerHTML = errorHTML(error.message);
       qs('#material-gen-retry', body).addEventListener('click', runGeneration);
@@ -196,15 +216,17 @@ export function openListeningGeneratorModal(plan, meta, getLessonId) {
  * @param {() => string|null} getLessonId
  */
 export function openVisualGeneratorModal(plan, meta, getLessonId) {
-  const body = openModal('📺 Görsel & Materyal Önerisi');
+  const { body, isStale } = openModal('📺 Görsel & Materyal Önerisi');
   runGeneration();
 
   async function runGeneration() {
     body.innerHTML = loadingHTML('Görsel/materyal önerileri hazırlanıyor…');
     try {
       const suggestions = await generateVisualSuggestions({ plan, gradeLevel: meta.gradeLevel });
+      if (isStale()) return;
       renderResult(suggestions);
     } catch (error) {
+      if (isStale()) return;
       console.error(error);
       body.innerHTML = errorHTML(error.message);
       qs('#material-gen-retry', body).addEventListener('click', runGeneration);

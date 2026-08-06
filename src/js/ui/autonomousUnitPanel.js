@@ -50,6 +50,8 @@ export function mountAutonomousUnitPanel(root) {
   let lastResult = null;
   /** blok no -> kaydedilmiş lesson id (materyal üretimini derse bağlamak için) */
   const savedLessonIdByBlock = new Map();
+  /** Aynı anda iki pipeline çalışmasın (ana buton + blok stepper aynı sonuç panelini paylaşır). */
+  let isRunning = false;
 
   gradeSelect.addEventListener('change', () => {
     updateModeBadge();
@@ -115,6 +117,11 @@ export function mountAutonomousUnitPanel(root) {
 
   /** @param {{ blockNo?: number }} override */
   async function runPipeline({ blockNo }) {
+    if (isRunning) {
+      toast('Bir pipeline zaten çalışıyor, lütfen tamamlanmasını bekleyin.', 'error');
+      return;
+    }
+
     const gradeLevel = Number(gradeSelect.value);
     const unitTitle = manualUnitInput.value.trim() || unitSelect.value;
     const freeform = freeformInput.value.trim();
@@ -129,8 +136,10 @@ export function mountAutonomousUnitPanel(root) {
       return;
     }
 
+    isRunning = true;
     submitBtn.disabled = true;
     submitBtn.textContent = '⏳ Pipeline çalışıyor…';
+    setStepperEnabled(false);
     openThoughtStream(`🧠 Canlı Ajan Akışı - ${unitTitle || freeform.slice(0, 40)}`);
 
     try {
@@ -163,9 +172,18 @@ export function mountAutonomousUnitPanel(root) {
       finishThoughtStream(false);
       toast(`Pipeline hatası: ${error.message}`, 'error');
     } finally {
+      isRunning = false;
       submitBtn.disabled = false;
       submitBtn.textContent = '🚀 Otonom Planla';
+      setStepperEnabled(true);
     }
+  }
+
+  /** Blok stepper butonlarını aktif/pasif yapar (bir pipeline çalışırken tıklanmasın). */
+  function setStepperEnabled(enabled) {
+    resultContainer.querySelectorAll('[data-block-no]').forEach((button) => {
+      button.disabled = !enabled;
+    });
   }
 
   function renderResult() {
@@ -219,6 +237,7 @@ export function mountAutonomousUnitPanel(root) {
 
     resultContainer.querySelectorAll('[data-block-no]').forEach((button) =>
       button.addEventListener('click', () => {
+        if (isRunning) return;
         const blockNo = Number(button.dataset.blockNo);
         if (blockNo === targetBlockNo) return;
         runPipeline({ blockNo });
