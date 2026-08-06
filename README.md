@@ -49,6 +49,25 @@ Script idempotent'tir; tabloları, indeksleri, RLS politikalarını ve `meb-book
 
 ---
 
+## 🌐 Yayınlama (GitHub Pages)
+
+`.github/workflows/deploy-pages.yml`, `main` branch'ine her push'ta projeyi Vite ile derleyip
+GitHub Pages'e otomatik deploy eder. `vite.config.js` içindeki `base`, yalnızca build sırasında
+`/Teacher-Copilot/` alt yoluna ayarlanır (dev sunucusu etkilenmez).
+
+**Bir kereye mahsus manuel adım (repo sahibi tarafından yapılmalı):**
+1. GitHub'da repo → **Settings → Pages**
+2. **Build and deployment → Source** alanından **"GitHub Actions"** seçin
+3. Bu branch `main`'e merge edildikten sonra workflow otomatik çalışır ve site
+   `https://<kullanici>.github.io/Teacher-Copilot/` adresinde yayınlanır
+
+Supabase ortam değişkenleri (`VITE_SUPABASE_URL` vb.) isteğe bağlıdır — **Settings → Secrets
+and variables → Actions** altına eklenirse build'e dahil edilir; eklenmezse uygulama otomatik
+olarak demo modda (localStorage) çalışmaya devam eder. **OpenAI anahtarı bu workflow'a hiç
+girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile tarayıcıya girilir (BYOK).
+
+---
+
 ## 🗂️ Proje yapısı
 
 ```
