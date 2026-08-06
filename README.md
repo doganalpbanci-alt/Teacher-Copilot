@@ -4,17 +4,24 @@ MEB müfredatı uyumlu **ders planlama ve materyal üretim asistanı**.
 HTML / CSS / vanilla JS tabanlı, modüler bir arayüz; veri katmanı **Supabase** üzerinde çalışır.
 İleride **Proje A (Classroom Hub)** veritabanı ile entegre olacak şekilde tasarlanmıştır.
 
-> **Durum:** İskelet sürüm (v0.1.0). Güvenlik yapılandırması, veritabanı şeması,
-> veri erişim katmanı ve UI iskeleti hazır. **AI Agent mantığı henüz uygulanmadı.**
+> **Durum:** v0.2.0. Güvenlik yapılandırması, veritabanı şeması, veri erişim katmanı,
+> UI iskeleti ve **Pedagojik Ders Planlayıcı Agent Engine** hazır.
 
 ---
 
 ## 🔐 Güvenlik (public repo)
 
 - `.env`, `public/env.js`, `node_modules/`, `*.log` ve anahtar dosyaları `.gitignore` ile korunur.
-- Kodda **hardcoded anahtar yoktur**; tüm değerler `src/js/config.js` üzerinden ortam değişkenlerinden okunur.
-- Tarayıcıya yalnızca `VITE_` önekli değerler açılır. **`OPENAI_API_KEY` istemciye asla açılmaz** —
-  AI çağrıları sunucu tarafında (Supabase Edge Function / backend) yapılacaktır.
+- Kodda **hardcoded anahtar yoktur**; Supabase değerleri `src/js/config.js` üzerinden ortam
+  değişkenlerinden okunur. Tarayıcıya yalnızca `VITE_` önekli değerler açılır.
+- **OpenAI API anahtarı (BYOK):** Proje şu an GitHub Pages gibi sunucu içermeyen statik bir
+  ortamda yayınlandığından, kullanıcı kendi OpenAI anahtarını sağ üstteki **"⚙️ API Ayarları"**
+  penceresinden girer. Anahtar **yalnızca kullanıcının kendi tarayıcısında** (`localStorage`)
+  tutulur, koda gömülmez, repoya veya Supabase'e gönderilmez — bkz. `src/js/services/apiKeyStore.js`.
+  Bu istekler doğrudan tarayıcıdan `api.openai.com`'a gider; bu nedenle anahtar o tarayıcının
+  ağ isteklerinde görünür durumdadır (paylaşılan/ortak cihazlarda kullanılmamalıdır). İleride bir
+  backend/serverless katmana geçildiğinde `agentEngine.js` içindeki tek bir fonksiyon değiştirilerek
+  anahtar sunucu tarafına taşınabilir.
 
 ---
 
@@ -54,20 +61,24 @@ Script idempotent'tir; tabloları, indeksleri, RLS politikalarını ve `meb-book
 └── src/
     ├── styles/                # base · layout · components · views
     └── js/
-        ├── config.js          # TEK ortam değişkeni okuma noktası
+        ├── config.js          # TEK ortam değişkeni (Supabase) okuma noktası
         ├── supabaseClient.js  # Supabase SDK singleton + tablo sabitleri
-        ├── app.js             # Router + navigasyon + bağlantı rozeti
+        ├── agentEngine.js     # Pedagojik Ders Planlayıcı Agent Engine (OpenAI, BYOK)
+        ├── app.js             # Router + navigasyon + bağlantı/anahtar rozetleri
         ├── services/          # Veri erişim katmanı (Supabase ⇄ localStore)
         │   ├── curriculumService.js
         │   ├── bookService.js
         │   ├── lessonService.js
         │   ├── materialService.js
+        │   ├── apiKeyStore.js # OpenAI anahtarının localStorage katmanı (BYOK)
         │   └── localStore.js
         ├── utils/
         │   └── fileParser.js  # CSV/JSON ayrıştırma, sütun eşleme
         └── ui/
-            ├── dom.js         # DOM yardımcıları, toast, dropzone
-            └── views/         # 4 ana sekme
+            ├── dom.js               # DOM yardımcıları, toast, dropzone
+            ├── apiSettingsModal.js  # ⚙️ API Ayarları modalı
+            ├── lessonCard.js        # Agent çıktısının zaman çizelgeli kart render'ı
+            └── views/                # 4 ana sekme
 ```
 
 ---
@@ -77,9 +88,34 @@ Script idempotent'tir; tabloları, indeksleri, RLS politikalarını ve `meb-book
 | Sekme | Durum |
 | --- | --- |
 | 📁 **Müfredat & MEB Kitapları** | CSV/JSON yıllık plan içe aktarma ✅ · PDF yükleme (Storage) ✅ · PDF metin çıkarma ⏳ |
-| 🪄 **Ders Planla (AI Studio)** | Parametre formu + taslak kaydı ✅ · PPP akışı iskeleti ✅ · Agent üretimi ⏳ |
+| 🪄 **Ders Planla (AI Studio)** | Sınıf/ünite/süre/not formu ✅ · Agent ile canlı JSON üretimi ✅ · Zaman çizelgeli kart ✅ · Supabase'e kaydet ✅ |
 | 📚 **Geçmiş Ders Arşivi** | Listeleme, filtre, arama, düzenleme, feedback + puanlama ✅ |
 | 🎮 **Hub Materyal Bağlantısı** | Materyal listesi + payload üretimi + JSON dışa aktarım ✅ · Hub API push ⏳ |
+
+### 🪄 Pedagojik Ders Planlayıcı Agent Engine
+
+`src/js/agentEngine.js`, ortaokul (5-8. sınıf) LGS İngilizce öğretimine özel bir sistem
+promptuyla OpenAI Chat Completions API'sini (`response_format: json_object`) çağırır ve
+şu yapıda bir ders planı üretir:
+
+```json
+{
+  "title": "…",
+  "target_outcomes": ["…"],
+  "warm_up": { "time": "0-5 min", "activity": "…", "teacher_script": "…" },
+  "presentation": { "time": "5-20 min", "target_vocab": ["…"], "grammar_point": "…" },
+  "practice": { "time": "20-30 min", "reading_listening_task": "…" },
+  "production_lgs": { "time": "30-38 min", "lgs_questions": ["…"] },
+  "wrap_up_hub": { "time": "38-40 min", "recommended_hub_game": "…" }
+}
+```
+
+Kullanım: **Ders Planla** sekmesinde sınıf, ünite/konu (müfredattan seç ya da elle yaz),
+süre ve öğretmen notu girilir → "🪄 Agent ile Planla" ile üretim yapılır → sonuç sağ
+panelde ikonlu/zaman çizelgeli bir kart olarak görüntülenir → "💾 Supabase'e Kaydet" ile
+`lesson_plans` tablosuna (`presentation_flow` = tüm plan JSON'u, `listening_script` ve
+`game_data` da ayrıca eşlenir) yazılır. Agent çağrılmadan önce OpenAI anahtarı yoksa
+form otomatik olarak "⚙️ API Ayarları" penceresini açar.
 
 ### Yıllık plan CSV formatı
 
@@ -106,7 +142,8 @@ sinif,hafta,unite_no,unite_adi,kazanimlar
 
 ## 🛣️ Sonraki adımlar
 
-1. AI Agent katmanı (ders planı, dinleme metni, oyun verisi üretimi) — sunucu tarafında.
-2. `pdf.js` ile MEB kitap PDF'lerinden otomatik metin çıkarma.
-3. Classroom Hub (Proje A) API entegrasyonu ile materyal push.
-4. Supabase Auth + kullanıcı bazlı RLS politikaları.
+1. `pdf.js` ile MEB kitap PDF'lerinden otomatik metin çıkarma.
+2. Classroom Hub (Proje A) API entegrasyonu ile materyal push.
+3. Supabase Auth + kullanıcı bazlı RLS politikaları.
+4. Agent anahtarını sunucu tarafına taşıyan bir backend/serverless proxy (BYOK riskini ortadan kaldırmak için).
+5. Arşivdeki kayıtlı derslerin de aynı zaman çizelgeli kartla (bkz. `ui/lessonCard.js`) görüntülenmesi.

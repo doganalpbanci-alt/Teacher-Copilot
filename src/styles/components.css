@@ -95,6 +95,11 @@
   cursor: pointer;
 }
 
+.btn--warn-outline {
+  border-color: color-mix(in srgb, var(--c-warn) 55%, transparent);
+  color: var(--c-warn);
+}
+
 /* ============================== FORMS ============================= */
 .field {
   display: flex;
@@ -365,6 +370,66 @@
     opacity: 0;
     transform: translateY(6px);
   }
+}
+
+/* ============================== MODAL ============================= */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 11, 20, 0.55);
+  backdrop-filter: blur(2px);
+  z-index: 100;
+  padding: var(--space-4);
+}
+
+.modal-overlay.is-open {
+  display: flex;
+}
+
+.modal {
+  width: 100%;
+  max-width: 440px;
+  max-height: calc(100vh - var(--space-6));
+  overflow-y: auto;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.modal__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.modal__title {
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.modal__desc {
+  color: var(--c-text-dim);
+  font-size: 12.5px;
+}
+
+.input-with-action {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.input-with-action .input {
+  flex: 1;
 }
 
 /* ============================ UTILITIES =========================== */

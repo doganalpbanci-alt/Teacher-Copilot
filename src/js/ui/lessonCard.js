@@ -1,0 +1,126 @@
+/**
+ * lessonCard.js
+ * ---------------------------------------------------------------------------
+ * Agent'ın ürettiği yapılandırılmış (structured) ders planını, akıllı tahta
+ * dostu, zaman çizelgeli, ikonlu bir kart olarak render eder.
+ */
+
+import { esc } from './dom.js';
+
+const STEPS = [
+  { key: 'warm_up', icon: '🔥', label: 'Warm-Up' },
+  { key: 'presentation', icon: '🎯', label: 'Presentation' },
+  { key: 'practice', icon: '🎧', label: 'Practice' },
+  { key: 'production_lgs', icon: '📝', label: 'Production (LGS)' },
+  { key: 'wrap_up_hub', icon: '🎮', label: 'Wrap-Up & Hub' },
+];
+
+/**
+ * @param {object} plan normalizePlan() çıktısı (bkz. agentEngine.js)
+ * @param {{ gradeLevel?: number, unitTitle?: string, duration?: number }} [meta]
+ * @returns {string} HTML
+ */
+export function renderLessonCardHTML(plan, meta = {}) {
+  return `
+    <article class="lesson-output-card">
+      <header class="card__head">
+        <div>
+          <h3 class="lesson-output-card__title">${esc(plan.title)}</h3>
+          <div class="lesson-card__meta">
+            ${meta.gradeLevel ? `<span class="pill pill--primary">${esc(meta.gradeLevel)}. sınıf</span>` : ''}
+            ${meta.unitTitle ? `<span class="pill">${esc(meta.unitTitle)}</span>` : ''}
+            ${meta.duration ? `<span class="pill">⏱️ ${esc(meta.duration)} dk</span>` : ''}
+          </div>
+        </div>
+      </header>
+
+      ${
+        plan.target_outcomes.length
+          ? `
+        <div class="field">
+          <span class="field__label">🎯 Hedef Kazanımlar</span>
+          <ul class="outcome-list">
+            ${plan.target_outcomes.map((outcome) => `<li>${esc(outcome)}</li>`).join('')}
+          </ul>
+        </div>`
+          : ''
+      }
+
+      <div class="lesson-timeline">
+        ${STEPS.map((step) => renderStep(step, plan[step.key])).join('')}
+      </div>
+
+      <div class="form-actions">
+        <button class="btn btn--primary" type="button" id="btn-save-plan">💾 Supabase'e Kaydet</button>
+        <button class="btn" type="button" id="btn-copy-plan">📋 JSON Kopyala</button>
+      </div>
+    </article>
+  `;
+}
+
+function renderStep(step, data) {
+  const lines = buildLines(step.key, data);
+
+  return `
+    <div class="timeline-step">
+      <div class="timeline-step__icon">${step.icon}</div>
+      <div class="timeline-step__body">
+        <div class="timeline-step__head">
+          <span class="timeline-step__title">${esc(step.label)}</span>
+          ${data.time ? `<span class="pill pill--accent">${esc(data.time)}</span>` : ''}
+        </div>
+        ${
+          lines.length
+            ? `<ul class="timeline-step__list">${lines.map((line) => `<li>${line}</li>`).join('')}</ul>`
+            : '<p class="muted">—</p>'
+        }
+      </div>
+    </div>`;
+}
+
+function buildLines(stepKey, data) {
+  switch (stepKey) {
+    case 'warm_up':
+      return [
+        data.activity && `<strong>Etkinlik:</strong> ${esc(data.activity)}`,
+        ...toBullets(data.teacher_script, 'Öğretmen repliği'),
+      ].filter(Boolean);
+
+    case 'presentation':
+      return [
+        data.grammar_point && `<strong>Dilbilgisi:</strong> ${esc(data.grammar_point)}`,
+        data.target_vocab.length
+          ? `<strong>Hedef kelimeler:</strong> ${data.target_vocab.map(esc).join(', ')}`
+          : '',
+      ].filter(Boolean);
+
+    case 'practice':
+      return toBullets(data.reading_listening_task);
+
+    case 'production_lgs':
+      return data.lgs_questions.map(
+        (question, index) =>
+          `<strong>Soru ${index + 1}:</strong> ${esc(question).replaceAll('\n', '<br/>')}`
+      );
+
+    case 'wrap_up_hub':
+      return [
+        data.recommended_hub_game && `<strong>Önerilen Hub oyunu:</strong> ${esc(data.recommended_hub_game)}`,
+      ].filter(Boolean);
+
+    default:
+      return [];
+  }
+}
+
+function toBullets(text, prefixLabel) {
+  if (!text) return [];
+  const lines = text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  return lines.map((line) =>
+    prefixLabel ? `<strong>${esc(prefixLabel)}:</strong> ${esc(line)}` : esc(line)
+  );
+}

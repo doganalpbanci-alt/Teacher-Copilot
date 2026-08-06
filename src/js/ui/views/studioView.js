@@ -1,19 +1,25 @@
 /**
  * studioView.js - 🪄 Ders Planla (AI Studio)
  * ---------------------------------------------------------------------------
- * Bu sürümde YALNIZCA arayüz iskeleti ve kayıt katmanı vardır.
- * "Agent ile Planla" butonu, ileride eklenecek AI katmanı için ayrılmıştır.
+ * Formdan alınan parametrelerle agentEngine.generateLessonPlan() çağrılır,
+ * sonuç sağ panelde canlı bir ders kartı olarak gösterilir ve isteğe bağlı
+ * olarak `lesson_plans` tablosuna kaydedilir.
  */
 
 import { setHTML, qs, esc, toast } from '../dom.js';
-import { config } from '../../config.js';
+import { generateLessonPlan } from '../../agentEngine.js';
+import { hasApiKey } from '../../services/apiKeyStore.js';
+import { openApiSettingsModal } from '../apiSettingsModal.js';
+import { renderLessonCardHTML } from '../lessonCard.js';
 import * as curriculum from '../../services/curriculumService.js';
 import * as lessons from '../../services/lessonService.js';
 
 export const meta = {
   title: 'Ders Planla (AI Studio)',
-  subtitle: 'Konu ve süreyi seçin, ders planı iskeletini oluşturun.',
+  subtitle: 'Sınıf, ünite ve süreyi seçin; agent PPP tabanlı ders planını üretsin.',
 };
+
+const GRADES = [5, 6, 7, 8];
 
 export async function render(root) {
   setHTML(root, template());
@@ -21,12 +27,18 @@ export async function render(root) {
   const form = qs('#studio-form', root);
   const gradeSelect = qs('#studio-grade', root);
   const unitSelect = qs('#studio-unit', root);
+  const manualUnitInput = qs('#studio-unit-manual', root);
+  const durationInput = qs('#studio-duration', root);
+  const notesInput = qs('#studio-notes', root);
+  const submitBtn = qs('#btn-agent', root);
+  const outputContainer = qs('#lesson-output', root);
+
+  let curriculumPlans = [];
+  let lastPlan = null;
+  let lastMeta = null;
 
   gradeSelect.addEventListener('change', loadUnits);
-  form.addEventListener('submit', handleSubmit);
-  qs('#btn-agent', root).addEventListener('click', () =>
-    toast('AI Agent katmanı henüz bağlanmadı (sonraki adım).', 'info')
-  );
+  form.addEventListener('submit', handleGenerate);
 
   await loadUnits();
 
@@ -36,58 +48,130 @@ export async function render(root) {
     unitSelect.innerHTML = '<option value="">Yükleniyor…</option>';
 
     try {
-      const plans = await curriculum.listPlans({ gradeLevel });
-      const units = [...new Set(plans.map((plan) => plan.unit_title).filter(Boolean))];
+      curriculumPlans = await curriculum.listPlans({ gradeLevel });
+      const units = [...new Set(curriculumPlans.map((plan) => plan.unit_title).filter(Boolean))];
 
       unitSelect.innerHTML =
-        `<option value="">— Ünite seçin (opsiyonel) —</option>` +
+        `<option value="">— Ünite seçin —</option>` +
         units.map((unit) => `<option value="${esc(unit)}">${esc(unit)}</option>`).join('');
 
       qs('#unit-hint', root).textContent = units.length
         ? `${units.length} ünite müfredattan yüklendi.`
-        : 'Bu sınıf için müfredat yüklenmemiş. Önce "Müfredat" sekmesinden yükleyin.';
+        : 'Bu sınıf için müfredat yüklenmemiş. Aşağıdan konuyu elle yazabilirsiniz.';
     } catch (error) {
       console.error(error);
+      curriculumPlans = [];
       unitSelect.innerHTML = '<option value="">Yüklenemedi</option>';
     }
   }
 
-  async function handleSubmit(event) {
-    event.preventDefault();
-    const data = Object.fromEntries(new FormData(form));
+  /** Seçili sınıf + ünite için müfredattaki kazanımları toplar. */
+  function outcomesForUnit(gradeLevel, unitTitle) {
+    return [
+      ...new Set(
+        curriculumPlans
+          .filter((plan) => plan.grade_level === gradeLevel && plan.unit_title === unitTitle)
+          .flatMap((plan) => plan.learning_outcomes ?? [])
+      ),
+    ];
+  }
 
-    if (!data.title?.trim()) {
-      toast('Ders başlığı zorunlu.', 'error');
+  async function handleGenerate(event) {
+    event.preventDefault();
+
+    const gradeLevel = Number(gradeSelect.value);
+    const duration = Number(durationInput.value) || 40;
+    const unitTitle = manualUnitInput.value.trim() || unitSelect.value;
+    const teacherNote = notesInput.value.trim();
+
+    if (!unitTitle) {
+      toast('Lütfen bir ünite/konu seçin veya elle yazın.', 'error');
       return;
     }
 
+    if (!hasApiKey()) {
+      toast('Önce sağ üstteki "⚙️ API Ayarları" ile OpenAI anahtarınızı girin.', 'error');
+      openApiSettingsModal();
+      return;
+    }
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = '⏳ Agent çalışıyor…';
+    outputContainer.innerHTML = `
+      <article class="card">
+        <div class="empty">
+          <span class="empty__icon">🪄</span>
+          <span>Ders planı üretiliyor…</span>
+          <span class="muted">Bu işlem birkaç saniye sürebilir.</span>
+        </div>
+      </article>`;
+
     try {
-      const lesson = await lessons.createLesson({
-        title: data.title,
-        grade_level: data.grade_level,
-        unit_title: data.unit_title || null,
-        duration: data.duration,
-        // AI katmanı bu alanları dolduracak; şimdilik boş iskelet:
-        presentation_flow: { presentation: [], practice: [], production: [] },
-        listening_script: null,
-        game_data: {},
+      const plan = await generateLessonPlan({
+        gradeLevel,
+        unitTitle,
+        duration,
+        teacherNote,
+        learningOutcomes: outcomesForUnit(gradeLevel, unitTitle),
       });
 
-      toast(`"${lesson.title}" taslağı kaydedildi.`, 'success');
-      form.reset();
-      gradeSelect.value = '7';
-      qs('#studio-duration', root).value = config.app.defaultLessonDuration;
-      await loadUnits();
+      lastPlan = plan;
+      lastMeta = { gradeLevel, unitTitle, duration };
+      renderPlan();
+      toast('Ders planı üretildi.', 'success');
+    } catch (error) {
+      console.error(error);
+      outputContainer.innerHTML = `<div class="alert alert--warn"><span class="alert__icon">⚠️</span><span>${esc(error.message)}</span></div>`;
+      toast(`Agent hatası: ${error.message}`, 'error');
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = '🪄 Agent ile Planla';
+    }
+  }
+
+  function renderPlan() {
+    outputContainer.innerHTML = renderLessonCardHTML(lastPlan, lastMeta);
+    qs('#btn-save-plan', outputContainer).addEventListener('click', handleSave);
+    qs('#btn-copy-plan', outputContainer).addEventListener('click', handleCopy);
+  }
+
+  async function handleSave() {
+    if (!lastPlan) return;
+    const saveBtn = qs('#btn-save-plan', outputContainer);
+    saveBtn.disabled = true;
+    saveBtn.textContent = '⏳ Kaydediliyor…';
+
+    try {
+      const saved = await lessons.createLesson({
+        title: lastPlan.title,
+        grade_level: lastMeta.gradeLevel,
+        unit_title: lastMeta.unitTitle,
+        duration: lastMeta.duration,
+        presentation_flow: lastPlan,
+        listening_script: lastPlan.practice.reading_listening_task || null,
+        game_data: { recommended_hub_game: lastPlan.wrap_up_hub.recommended_hub_game || null },
+      });
+      toast(`"${saved.title}" Supabase'e kaydedildi.`, 'success');
     } catch (error) {
       console.error(error);
       toast(`Kaydedilemedi: ${error.message}`, 'error');
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "💾 Supabase'e Kaydet";
+    }
+  }
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(lastPlan, null, 2));
+      toast('JSON panoya kopyalandı.', 'success');
+    } catch {
+      toast('Kopyalama bu tarayıcıda desteklenmiyor.', 'error');
     }
   }
 }
 
 function template() {
-  const duration = config.app.defaultLessonDuration;
-
   return `
     <div class="studio-layout">
       <!-- --------------------------- Form --------------------------- -->
@@ -95,101 +179,55 @@ function template() {
         <div class="card__head">
           <div>
             <h2 class="card__title">🎯 Ders Parametreleri</h2>
-            <p class="card__desc">Planlanacak dersin temel bilgileri.</p>
+            <p class="card__desc">Agent bu bilgilere göre PPP tabanlı, tek bloklu ders planı üretir.</p>
           </div>
         </div>
 
         <form class="stack" id="studio-form">
-          <div class="field">
-            <label class="field__label" for="studio-title">Ders başlığı *</label>
-            <input class="input" id="studio-title" name="title" placeholder="Örn: Appearance - Describing People" required />
-          </div>
-
           <div class="form-row">
             <div class="field">
-              <label class="field__label" for="studio-grade">Sınıf</label>
+              <label class="field__label" for="studio-grade">Sınıf seviyesi</label>
               <select class="select" id="studio-grade" name="grade_level">
-                ${[5, 6, 7, 8, 9, 10, 11, 12]
-                  .map((g) => `<option value="${g}" ${g === 7 ? 'selected' : ''}>${g}. sınıf</option>`)
-                  .join('')}
+                ${GRADES.map((g) => `<option value="${g}" ${g === 7 ? 'selected' : ''}>${g}. sınıf</option>`).join('')}
               </select>
             </div>
 
             <div class="field">
-              <label class="field__label" for="studio-duration">Süre (dk)</label>
-              <select class="select" id="studio-duration" name="duration">
-                ${[40, 80, 120]
-                  .map(
-                    (d) =>
-                      `<option value="${d}" ${d === duration ? 'selected' : ''}>${d} dakika</option>`
-                  )
-                  .join('')}
-              </select>
+              <label class="field__label" for="studio-duration">Ders bloğu süresi (dk)</label>
+              <input class="input" id="studio-duration" name="duration" type="number" min="20" max="120" step="5" value="40" />
             </div>
           </div>
 
           <div class="field">
-            <label class="field__label" for="studio-unit">Ünite</label>
+            <label class="field__label" for="studio-unit">Ünite / Konu (müfredattan seç)</label>
             <select class="select" id="studio-unit" name="unit_title"></select>
             <span class="field__hint" id="unit-hint">—</span>
           </div>
 
           <div class="field">
-            <label class="field__label" for="studio-notes">Öğretmen notu</label>
-            <textarea class="textarea" id="studio-notes" name="notes" placeholder="Sınıf seviyesi, ilgi alanları, kullanılacak materyaller…"></textarea>
-            <span class="field__hint">Bu not ileride agent'a bağlam olarak iletilecek.</span>
+            <label class="field__label" for="studio-unit-manual">…veya konuyu elle yazın</label>
+            <input class="input" id="studio-unit-manual" placeholder="Örn: Appearance - Describing People" />
+            <span class="field__hint">Doluysa bu alan, yukarıdaki müfredat seçimine göre önceliklidir.</span>
+          </div>
+
+          <div class="field">
+            <label class="field__label" for="studio-notes">Ek öğretmen notu / istemi</label>
+            <textarea class="textarea" id="studio-notes" name="notes" placeholder="Örn: Kelime ağırlıklı olsun · LGS paragrafı içersin · görsel materyal öner"></textarea>
           </div>
 
           <div class="form-actions">
-            <button class="btn btn--primary" type="submit">💾 Taslağı Kaydet</button>
-            <button class="btn" type="button" id="btn-agent">🪄 Agent ile Planla</button>
+            <button class="btn btn--primary btn--block" type="submit" id="btn-agent">🪄 Agent ile Planla</button>
           </div>
         </form>
       </article>
 
-      <!-- ------------------------- Önizleme ------------------------- -->
-      <div class="stack">
+      <!-- ------------------------- Canlı ders kartı ------------------------- -->
+      <div class="stack" id="lesson-output">
         <article class="card">
-          <div class="card__head">
-            <div>
-              <h2 class="card__title">🧩 PPP Akışı</h2>
-              <p class="card__desc">Presentation → Practice → Production. Adımlar AI katmanı bağlandığında doldurulacak.</p>
-            </div>
-            <span class="pill pill--warn">Agent bağlı değil</span>
-          </div>
-
-          <div class="ppp-flow">
-            <div class="ppp-step">
-              <span class="ppp-step__no">Adım 1</span>
-              <span class="ppp-step__title">Presentation</span>
-              <span class="ppp-step__body">Konu sunumu, hedef dil yapısı, görsel destek.</span>
-            </div>
-            <div class="ppp-step">
-              <span class="ppp-step__no">Adım 2</span>
-              <span class="ppp-step__title">Practice</span>
-              <span class="ppp-step__body">Kontrollü alıştırmalar, çalışma kağıdı, eşli çalışma.</span>
-            </div>
-            <div class="ppp-step">
-              <span class="ppp-step__no">Adım 3</span>
-              <span class="ppp-step__title">Production</span>
-              <span class="ppp-step__body">Serbest üretim, oyun, sunum, değerlendirme.</span>
-            </div>
-          </div>
-        </article>
-
-        <article class="card">
-          <div class="card__head">
-            <h2 class="card__title">🎧 Dinleme Metni & 🎮 Oyun</h2>
-          </div>
-          <div class="grid grid--2">
-            <div class="ppp-step">
-              <span class="ppp-step__no">listening_script</span>
-              <span class="ppp-step__body">Dinleme metni burada üretilecek.</span>
-            </div>
-            <div class="ppp-step">
-              <span class="ppp-step__no">game_data</span>
-              <span class="ppp-step__body">Oyun konfigürasyonu (JSONB) burada üretilecek.</span>
-            </div>
+          <div class="empty">
+            <span class="empty__icon">🪄</span>
+            <span>Ders planı burada görünecek</span>
+            <span class="muted">Soldaki formu doldurup "Agent ile Planla" butonuna basın.</span>
           </div>
         </article>
       </div>

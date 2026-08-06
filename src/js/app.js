@@ -8,6 +8,8 @@
 import { qs, qsa, toast } from './ui/dom.js';
 import { hasSupabase } from './supabaseClient.js';
 import { missingEnvKeys, config } from './config.js';
+import { openApiSettingsModal } from './ui/apiSettingsModal.js';
+import { hasApiKey, API_KEY_CHANGE_EVENT } from './services/apiKeyStore.js';
 
 import * as curriculumView from './ui/views/curriculumView.js';
 import * as studioView from './ui/views/studioView.js';
@@ -85,9 +87,21 @@ function initConnectionBadge() {
   }
 }
 
+function initApiSettingsButton() {
+  const button = qs('#btn-api-settings');
+  if (!button) return;
+
+  button.addEventListener('click', openApiSettingsModal);
+
+  const refreshIndicator = () => button.classList.toggle('btn--warn-outline', !hasApiKey());
+  refreshIndicator();
+  window.addEventListener(API_KEY_CHANGE_EVENT, refreshIndicator);
+}
+
 function start() {
   initNavigation();
   initConnectionBadge();
+  initApiSettingsButton();
 
   if (!location.hash) location.hash = `#/${DEFAULT_VIEW}`;
   renderView(currentViewName());
