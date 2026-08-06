@@ -65,6 +65,8 @@ export function renderLessonCardHTML(plan, meta = {}) {
  * @returns {string} HTML
  */
 export function renderTimelineHTML(plan) {
+  const hasLgsStrategy = Boolean(plan.distractor_analysis?.length || plan.teacher_strategy_script);
+
   return `
     ${
       plan.target_outcomes.length
@@ -80,6 +82,18 @@ export function renderTimelineHTML(plan) {
 
     <div class="lesson-timeline">
       ${STEPS.map((step) => renderStep(step, plan[step.key])).join('')}
+      ${
+        hasLgsStrategy
+          ? renderStep(
+              { key: 'lgs_strategy', icon: '🎓', label: 'LGS Strateji & Çeldirici Analizi' },
+              {
+                time: '',
+                distractor_analysis: plan.distractor_analysis,
+                teacher_strategy_script: plan.teacher_strategy_script,
+              }
+            )
+          : ''
+      }
     </div>
   `;
 }
@@ -132,6 +146,14 @@ function buildLines(stepKey, data) {
     case 'wrap_up_hub':
       return [
         data.recommended_hub_game && `<strong>Önerilen Hub oyunu:</strong> ${esc(data.recommended_hub_game)}`,
+      ].filter(Boolean);
+
+    case 'lgs_strategy':
+      return [
+        ...data.distractor_analysis.map(
+          (note, index) => `<strong>Çeldirici ${index + 1}:</strong> ${esc(note)}`
+        ),
+        ...toBullets(data.teacher_strategy_script, 'Öğretmen stratejisi'),
       ].filter(Boolean);
 
     default:

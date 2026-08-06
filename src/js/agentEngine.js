@@ -1,8 +1,13 @@
 /**
  * agentEngine.js
  * ---------------------------------------------------------------------------
- * Pedagojik Ders Planlayıcı Agent Engine + üç alt (sub-agent) materyal
- * üreticisi: HTML5 oyun kodu, dinleme materyali, görsel/materyal önerisi.
+ * Pedagojik Ders Planlayıcı Agent Engine:
+ *  - Tekli ders üreticisi (generateLessonPlan)
+ *  - Otonom Ünite Modu için 3 aşamalı Multi-Agent Pipeline (runUnitPipeline):
+ *    AG-1 Curriculum Planner → AG-2 Content Generator → AG-3 Pedagogical
+ *    Critic (self-correction döngüsü ile)
+ *  - Üç alt (sub-agent) materyal üreticisi: HTML5 oyun kodu, dinleme
+ *    materyali, görsel/materyal önerisi
  *
  * MİMARİ NOTU: Proje şu an GitHub Pages gibi sunucu içermeyen bir statik
  * ortamda yayınlandığından, OpenAI Chat Completions API'si doğrudan
@@ -200,12 +205,7 @@ function buildLessonUserPrompt({
     : '- (Bu ünite için müfredat tablosunda kayıtlı kazanım bulunamadı; konuya uygun, makul MEB tarzı kazanımlar öner.)';
 
   const feedbackBlock = pastFeedback?.length
-    ? `\nGEÇMİŞ DERS GERİ BİLDİRİMLERİ (dikkate al, aynı hataları tekrarlama):\n${pastFeedback
-        .map(
-          (item) =>
-            `- [Ünite: ${item.unit_title || '—'}, Puan: ${item.rating ?? '—'}/5] "${item.feedback}"`
-        )
-        .join('\n')}\n`
+    ? `\nGEÇMİŞ DERS GERİ BİLDİRİMLERİ (dikkate al, aynı hataları tekrarlama):\n${formatFeedback(pastFeedback)}\n`
     : '';
 
   return `
@@ -260,7 +260,544 @@ export function normalizePlan(raw) {
       time: str(wrapUpHub.time),
       recommended_hub_game: str(wrapUpHub.recommended_hub_game),
     },
+    // LGS Mastery modunda (8. sınıf) doldurulur; Communicative modunda boş kalır.
+    distractor_analysis: arr(raw.distractor_analysis),
+    teacher_strategy_script: str(raw.teacher_strategy_script),
   };
+}
+
+// ===========================================================================
+// 1b) Otonom Ünite Modu: 3 aşamalı Multi-Agent Pipeline
+// ---------------------------------------------------------------------------
+// AG-1 Curriculum Planner  → üniteyi 40 dk'lık ders bloklarına böler
+// AG-2 Content Generator   → istenen blok için tam PPP planı üretir
+// AG-3 Pedagogical Critic  → planı denetler; reddederse AG-2'yi revizyon
+//                             talimatıyla yeniden çağırır (self-correction)
+// ===========================================================================
+
+/** Kademeli mod: 8. sınıf = LGS Mastery, 5-7. sınıf = Communicative. */
+export const PEDAGOGY_MODES = Object.freeze({
+  COMMUNICATIVE: 'communicative',
+  LGS_MASTERY: 'lgs_mastery',
+});
+
+/** @param {number} gradeLevel @returns {string} */
+export function modeForGrade(gradeLevel) {
+  return Number(gradeLevel) === 8 ? PEDAGOGY_MODES.LGS_MASTERY : PEDAGOGY_MODES.COMMUNICATIVE;
+}
+
+/** @param {string} mode @returns {string} arayüzde gösterilecek rozet metni */
+export function modeLabel(mode) {
+  return mode === PEDAGOGY_MODES.LGS_MASTERY
+    ? '🎯 LGS Mastery & Strategy Mode'
+    : '🎮 Communicative & Interactive Mode';
+}
+
+// --------------------------- AG-1: Curriculum Planner ---------------------------
+
+const AG1_SYSTEM_PROMPT = `
+Sen bir "Müfredat Planlayıcı" (Curriculum Planner) ajanısın. Görevin, verilen bir
+İngilizce ünitesini ortaokul sınıflarında (5-8) 40'ar dakikalık mantıklı ders
+bloklarına bölmektir.
+
+Bazen sana öğretmenden gelen SERBEST METİN bir cümle verilir (örn: "Yarın 8-A ile
+Friendship 3. derse giriyoruz, geçen ders okumada zorlandılar"). Bu durumda ÖNCE bu
+cümleden şu bilgileri çıkar: sınıf seviyesi, ünite/konu adı, hangi ders bloğuna
+girildiği ("3. ders" gibi bir ifade varsa), şube adı ("8-A" gibi, yoksa null) ve
+bağlamsal not (örn. zorlandıkları konu). Serbest metin verilmemişse "extracted"
+alanını null bırak.
+
+KURALLAR:
+1. SADECE geçerli JSON döndür:
+{
+  "extracted": { "grade_level": number|null, "unit_title": string|null, "block_no": number|null, "class_name": string|null, "context_note": string|null } | null,
+  "blocks": [ { "block_no": number, "title": string, "focus": string, "target_outcomes": string[] } ]
+}
+   Açıklama, markdown kod bloğu, ek metin YOK.
+2. Üniteyi MANTIKLI ve KAPSAMLI şekilde 3 ila 6 arasında 40 dakikalık derse böl
+   (ünitenin büyüklüğüne göre karar ver). Her blok, ünitenin farklı bir alt-
+   becerisine odaklanmalı ve pedagojik bir ilerleme izlemeli (örn. 1. ders kelime
+   tanıtımı, 2. ders dilbilgisi, 3. ders okuma/LGS pratiği, 4. ders üretim/
+   değerlendirme).
+3. Verilen MEB kazanımlarını bloklar arasında mantıklı şekilde dağıt.
+4. "focus" alanı, o bloğun ünite içindeki özgün açısını 1 cümlede TÜRKÇE özetler.
+5. Geçmiş geri bildirimler verilirse dikkate al (zorluk/süre sorunlarını bloklara yansıt).
+`.trim();
+
+/**
+ * @typedef {Object} UnitBlockOutline
+ * @property {number} block_no
+ * @property {string} title
+ * @property {string} focus
+ * @property {string[]} target_outcomes
+ */
+
+/**
+ * @typedef {Object} ExtractedIntent
+ * @property {number|null} grade_level
+ * @property {string|null} unit_title
+ * @property {number|null} block_no
+ * @property {string|null} class_name
+ * @property {string|null} context_note
+ */
+
+/**
+ * Bir üniteyi 40 dk'lık ders bloklarına böler; serbest metin girdisi verilmişse
+ * ondan sınıf/ünite/blok/şube/bağlam bilgisini de çıkarır.
+ *
+ * @param {{ gradeLevel?: number, unitTitle?: string, freeformInput?: string,
+ *   learningOutcomes?: string[], pastFeedback?: PastLessonFeedback[] }} input
+ * @returns {Promise<{ extracted: ExtractedIntent|null, blocks: UnitBlockOutline[] }>}
+ */
+export async function planUnitBlocks(input) {
+  const raw = await callAgentJSON(AG1_SYSTEM_PROMPT, buildAg1UserPrompt(input), {
+    maxTokens: 1400,
+  });
+
+  const extractedRaw = raw.extracted && typeof raw.extracted === 'object' ? raw.extracted : null;
+  const extracted = extractedRaw && {
+    grade_level: toIntOrNull(extractedRaw.grade_level),
+    unit_title: extractedRaw.unit_title ? str(extractedRaw.unit_title) : null,
+    block_no: toIntOrNull(extractedRaw.block_no),
+    class_name: extractedRaw.class_name ? str(extractedRaw.class_name) : null,
+    context_note: extractedRaw.context_note ? str(extractedRaw.context_note) : null,
+  };
+
+  const blocks = Array.isArray(raw.blocks)
+    ? raw.blocks.map((block, index) => {
+        const b = obj(block);
+        return {
+          block_no: toIntOrNull(b.block_no) ?? index + 1,
+          title: str(b.title) || `${index + 1}. Ders`,
+          focus: str(b.focus),
+          target_outcomes: arr(b.target_outcomes),
+        };
+      })
+    : [];
+
+  return { extracted, blocks };
+}
+
+function buildAg1UserPrompt({ gradeLevel, unitTitle, freeformInput, learningOutcomes, pastFeedback }) {
+  const outcomesBlock = learningOutcomes?.length
+    ? learningOutcomes.map((outcome) => `- ${outcome}`).join('\n')
+    : '- (kayıtlı kazanım yok; üniteye uygun makul MEB tarzı kazanımlar öner)';
+
+  const feedbackBlock = pastFeedback?.length
+    ? `\nGEÇMİŞ DERS GERİ BİLDİRİMLERİ:\n${formatFeedback(pastFeedback)}\n`
+    : '';
+
+  if (freeformInput?.trim()) {
+    return `
+ÖĞRETMENİN SERBEST METİN GİRDİSİ: "${freeformInput.trim()}"
+
+(Varsayılan form bilgileri - serbest metinde belirtilmemişse bunları kullan)
+SINIF: ${gradeLevel || '(belirtilmedi)'}
+ÜNİTE: ${unitTitle || '(belirtilmedi)'}
+
+MEB KAZANIMLARI:
+${outcomesBlock}
+${feedbackBlock}
+Yukarıdaki serbest metinden bilgileri çıkar ve üniteyi ders bloklarına böl.
+    `.trim();
+  }
+
+  return `
+SINIF SEVİYESİ: ${gradeLevel}. sınıf
+ÜNİTE / KONU: ${unitTitle}
+
+MEB KAZANIMLARI:
+${outcomesBlock}
+${feedbackBlock}
+Bu üniteyi ders bloklarına böl. "extracted" alanını null bırak.
+  `.trim();
+}
+
+// --------------------------- AG-2: Content Generator ---------------------------
+
+function buildAg2SystemPrompt(mode) {
+  const modeInstructions =
+    mode === PEDAGOGY_MODES.LGS_MASTERY
+      ? `
+MOD: LGS MASTERY & STRATEGY (8. sınıf)
+- Dersin EN AZ %40'ı (yaklaşık 16+ dakikası) doğrudan LGS soru çözümüne ayrılmalı.
+- "production_lgs.lgs_questions" içinde MUTLAKA en az 1 adet Yeni Nesil soru tipi
+  (tablo/grafik yorumlama veya diyalog tamamlama/sıralama formatında, sözel olarak
+  betimlenmiş) bulunmalı.
+- "distractor_analysis" alanını doldur: lgs_questions'daki İLK sorunun her çeldirici
+  şıkkı için, öğrencinin o şıkkı NEDEN cazip bulabileceğini ve neden yanlış olduğunu
+  açıklayan kısa TÜRKÇE notlar yaz (örn: "B şıkkı doğru fiili kullanır ama zaman
+  uyumsuzdur - öğrenciler zaman ekini gözden kaçırabilir").
+- "teacher_strategy_script" alanını doldur: öğretmenin bu soru tipini sınıfta nasıl
+  çözdüreceğine dair adım adım TÜRKÇE bir strateji.
+`.trim()
+      : `
+MOD: COMMUNICATIVE & INTERACTIVE (5-7. sınıf)
+- Oyunlaştırılmış öğrenme, dinleme/konuşma odaklı etkinlikler ve kelime pratiğine
+  ağırlık ver.
+- "production_lgs" alanı KATI LGS formatında OLMASIN; bunun yerine dersin ana
+  kazanımını pekiştiren, oyunlaştırılmış/iletişimsel 2 HAFİF alıştırma/etkinlik yaz
+  (rol yapma, eşli konuşma, basit boşluk doldurma gibi).
+- "distractor_analysis" ve "teacher_strategy_script" alanlarını BOŞ bırak ([] ve "").
+`.trim();
+
+  return `
+Sen, Türkiye'de ortaokul İngilizce dersi için ders içeriği üreten bir "İçerik Üretici"
+(Content Generator) ajanısın. Eğitim Bilimleri ilkelerini (kademeli söz devri, anlamlı
+bağlam, bilişsel yükü azaltma) esas alırsın.
+
+${modeInstructions}
+
+ORTAK KURALLAR:
+1. Sana verilen ders bloğunun başlığı ve odağına (focus) sadık kal; bu bloğun ünite
+   içindeki özgün rolünü yansıt.
+2. Ders TAM OLARAK 40 dakikalık TEK bir blok için PPP modeline (Presentation,
+   Practice, Production) göre kurgulanır.
+3. Akıllı tahtada TEK BAKIŞTA okunabilecek şekilde yaz: KISA, net, madde imli
+   yönergeler kullan. Uzun paragraflar YAZMA.
+4. SADECE geçerli JSON döndür. JSON şeması TAM OLARAK:
+{
+  "title": string,
+  "target_outcomes": string[],
+  "warm_up": { "time": string, "activity": string, "teacher_script": string },
+  "presentation": { "time": string, "target_vocab": string[], "grammar_point": string },
+  "practice": { "time": string, "reading_listening_task": string },
+  "production_lgs": { "time": string, "lgs_questions": string[] },
+  "wrap_up_hub": { "time": string, "recommended_hub_game": string },
+  "distractor_analysis": string[],
+  "teacher_strategy_script": string
+}
+5. "teacher_script" ve "reading_listening_task" içinde birden fazla yönerge varsa
+   her birini YENİ SATIRDA ("\\n") ayrı madde olarak yaz.
+6. Zaman aralıklarını 40 dakikaya ORANTILI dağıt (örn. warm_up 0-5, presentation
+   5-20, practice 20-30, production_lgs 30-38, wrap_up_hub 38-40).
+7. Yönergeler TÜRKÇE, öğrenciye yönelik örnek kelime/cümle/soru içerikleri
+   İNGİLİZCE olur.
+8. Sana "REVİZYON TALİMATI" verilirse, önceki versiyondaki o SPESİFİK sorunları
+   düzelt; planın geri kalanını gereksiz yere değiştirme.
+`.trim();
+}
+
+/**
+ * Bir ders bloğu için tam PPP ders planı üretir (mod-duyarlı, revizyon destekli).
+ *
+ * @param {{ block: UnitBlockOutline, gradeLevel: number, mode: string,
+ *   contextNote?: string, learningOutcomes?: string[],
+ *   pastFeedback?: PastLessonFeedback[], revisionNotes?: string|null }} input
+ * @returns {Promise<object>} normalize edilmiş ders planı
+ */
+export async function generateBlockContent({
+  block,
+  gradeLevel,
+  mode,
+  contextNote,
+  learningOutcomes,
+  pastFeedback,
+  revisionNotes,
+}) {
+  const systemPrompt = buildAg2SystemPrompt(mode);
+  const outcomes = block.target_outcomes?.length ? block.target_outcomes : learningOutcomes;
+
+  const feedbackBlock = pastFeedback?.length
+    ? `\nGEÇMİŞ DERS GERİ BİLDİRİMLERİ (dikkate al):\n${formatFeedback(pastFeedback)}\n`
+    : '';
+  const revisionBlock = revisionNotes ? `\nREVİZYON TALİMATI (Pedagojik Denetçi'den): ${revisionNotes}\n` : '';
+
+  const userPrompt = `
+SINIF SEVİYESİ: ${gradeLevel}. sınıf
+DERS BLOĞU: ${block.block_no}. Ders - "${block.title}"
+BU BLOĞUN ODAĞI: ${block.focus || '(belirtilmedi)'}
+
+HEDEF KAZANIMLAR:
+${outcomes?.length ? outcomes.map((o) => `- ${o}`).join('\n') : '- (belirtilmedi)'}
+
+BAĞLAM NOTU: ${contextNote?.trim() || '(belirtilmedi)'}
+${feedbackBlock}${revisionBlock}
+Yukarıdaki bilgilere göre, sistem talimatındaki JSON şemasına birebir uyan TEK bir
+ders planı JSON'u üret.
+  `.trim();
+
+  const raw = await callAgentJSON(systemPrompt, userPrompt, { maxTokens: 2000 });
+  return normalizePlan(raw);
+}
+
+// --------------------------- AG-3: Pedagogical Critic ---------------------------
+
+const CRITIC_SYSTEM_PROMPT = `
+Sen, başka bir ajanın ürettiği planı ÖZELEŞTİREL biçimde denetleyen bir "Pedagojik Denetçi"
+(Self-Reflective Evaluator) ajanısın. Görevin, 40 dakikalık bir ders planını KATI
+biçimde denetlemektir.
+
+DENETİM KRİTERLERİ:
+1. Zamanlama: warm_up + presentation + practice + production_lgs + wrap_up_hub
+   zaman aralıklarının toplamı 40 dakikayı AŞMAMALI ve boşluk/çakışma OLMAMALI.
+2. Bilişsel yük: içerik sınıf seviyesine göre ne çok kolay ne çok zor olmalı; tek
+   derste çok fazla yeni kavram YÜKLENMEMİŞ olmalı.
+3. LGS Mastery modunda (8. sınıf): dersin en az %40'ı LGS odaklı olmalı, en az 1
+   Yeni Nesil (tablo/grafik/diyalog) soru tipi bulunmalı, çeldirici analizi dolu ve
+   ANLAMLI olmalı (boş/yüzeysel olmamalı).
+4. Communicative modunda (5-7. sınıf): içerik katı LGS formatında OLMAMALI,
+   oyunlaştırılmış/iletişimsel olmalı.
+5. Tüm yönergelerin akıllı tahta için KISA ve net olup olmadığını kontrol et.
+
+SADECE geçerli JSON döndür:
+{
+  "approved": boolean,
+  "score": number,
+  "issues": string[],
+  "revision_instructions": string
+}
+- "score" 0-100 arası bir pedagoji puanıdır. 85 ve üzerini onayla (approved: true);
+  altını REDDET (approved: false).
+- "approved" false ise "issues" dizisinde tespit edilen SOMUT sorunlar (Türkçe, kısa
+  cümleler) listelenir ve "revision_instructions" alanına Ajan 2'nin uygulayacağı
+  NET, uygulanabilir bir düzeltme talimatı yazılır.
+`.trim();
+
+/**
+ * @typedef {Object} CritiqueResult
+ * @property {boolean} approved
+ * @property {number} score
+ * @property {string[]} issues
+ * @property {string} revision_instructions
+ */
+
+/**
+ * Üretilen ders planını LGS uyumluluğu, zamanlama ve bilişsel yük açısından denetler.
+ * @param {{ plan: object, gradeLevel: number, mode: string }} input
+ * @returns {Promise<CritiqueResult>}
+ */
+export async function critiquePlan({ plan, gradeLevel, mode }) {
+  const userPrompt = `
+SINIF SEVİYESİ: ${gradeLevel}. sınıf
+PEDAGOJİK MOD: ${mode === PEDAGOGY_MODES.LGS_MASTERY ? 'LGS Mastery & Strategy' : 'Communicative & Interactive'}
+
+DENETLENECEK DERS PLANI (JSON):
+${JSON.stringify(plan)}
+
+Yukarıdaki planı denetim kriterlerine göre değerlendir ve sistem talimatındaki JSON
+şemasına birebir uyan bir denetim sonucu üret.
+  `.trim();
+
+  const raw = await callAgentJSON(CRITIC_SYSTEM_PROMPT, userPrompt, {
+    maxTokens: 700,
+    temperature: 0.3,
+  });
+
+  return {
+    approved: Boolean(raw.approved),
+    score: Number.isFinite(Number(raw.score)) ? Math.round(Number(raw.score)) : 0,
+    issues: arr(raw.issues),
+    revision_instructions: str(raw.revision_instructions),
+  };
+}
+
+// --------------------------- Orkestratör ---------------------------
+
+/**
+ * @typedef {Object} PipelineEvent
+ * @property {'AG-1'|'AG-2'|'AG-3'} agent
+ * @property {string} label
+ * @property {'info'|'warn'|'error'|'success'} level
+ * @property {string} message
+ */
+
+/**
+ * 3 aşamalı Multi-Agent Pipeline'ı çalıştırır: AG-1 üniteyi bloklara böler,
+ * hedef blok için AG-2 içerik üretir, AG-3 denetler; reddedilirse AG-2, AG-3'ün
+ * talimatıyla en fazla `maxRevisions` kez yeniden çağrılır. Her aşamada `onEvent`
+ * ile gerçek zamanlı, PİPELINE'IN GERÇEKTEN YAPTIĞI işe birebir karşılık gelen log
+ * olayları yayınlanır (bkz. ui/agentThoughtStreamModal.js).
+ *
+ * @param {{
+ *   gradeLevel?: number,
+ *   unitTitle?: string,
+ *   freeformInput?: string,
+ *   blockNo?: number,
+ *   contextNote?: string,
+ *   learningOutcomes?: string[],
+ *   pastFeedback?: PastLessonFeedback[],
+ *   findCachedBlock?: (q: { gradeLevel: number, unitTitle: string, blockNo: number }) => Promise<object|null>,
+ *   onEvent?: (event: PipelineEvent) => void,
+ *   maxRevisions?: number,
+ * }} input
+ */
+export async function runUnitPipeline(input) {
+  const {
+    gradeLevel: gradeLevelInput,
+    unitTitle: unitTitleInput,
+    freeformInput,
+    blockNo: blockNoInput,
+    contextNote: contextNoteInput,
+    learningOutcomes,
+    pastFeedback,
+    findCachedBlock,
+    onEvent,
+    maxRevisions = 2,
+  } = input;
+
+  const emit = (agent, label, level, message) => onEvent?.({ agent, label, level, message });
+
+  let unitPlan;
+  try {
+    emit(
+      'AG-1',
+      'Curriculum Planner',
+      'info',
+      `"${unitTitleInput || freeformInput || 'ünite'}" analiz ediliyor ve 40 dk'lık ders bloklarına bölünüyor…`
+    );
+    unitPlan = await planUnitBlocks({
+      gradeLevel: gradeLevelInput,
+      unitTitle: unitTitleInput,
+      freeformInput,
+      learningOutcomes,
+      pastFeedback,
+    });
+  } catch (error) {
+    emit('AG-1', 'Curriculum Planner', 'error', `Ünite analiz edilemedi: ${error.message}`);
+    throw error;
+  }
+
+  if (!unitPlan.blocks.length) {
+    emit('AG-1', 'Curriculum Planner', 'error', 'Ünite bloklara bölünemedi. Lütfen konuyu daha net belirtin.');
+    throw new Error('Agent üniteyi ders bloklarına bölemedi.');
+  }
+
+  const gradeLevel = unitPlan.extracted?.grade_level ?? gradeLevelInput;
+  const unitTitle = unitPlan.extracted?.unit_title ?? unitTitleInput;
+  const contextNote = unitPlan.extracted?.context_note || contextNoteInput || '';
+  const className = unitPlan.extracted?.class_name || null;
+  const requestedBlockNo = blockNoInput ?? unitPlan.extracted?.block_no ?? unitPlan.blocks[0].block_no;
+  const targetBlock = unitPlan.blocks.find((b) => b.block_no === requestedBlockNo) ?? unitPlan.blocks[0];
+  const mode = modeForGrade(gradeLevel);
+
+  emit(
+    'AG-1',
+    'Curriculum Planner',
+    'info',
+    `"${unitTitle}" ünitesi ${unitPlan.blocks.length} ders bloğuna bölündü: ${unitPlan.blocks
+      .map((b) => `${b.block_no}. ${b.title}`)
+      .join(' · ')}`
+  );
+  emit(
+    'AG-1',
+    'Curriculum Planner',
+    'info',
+    `Hedef blok: ${targetBlock.block_no}. Ders - "${targetBlock.title}" · Mod: ${modeLabel(mode)}`
+  );
+
+  // --- Önbellek kontrolü: aynı (sınıf, ünite, blok) daha önce üretildiyse 0 maliyetle kullan ---
+  if (findCachedBlock && gradeLevel && unitTitle) {
+    const cached = await findCachedBlock({ gradeLevel, unitTitle, blockNo: targetBlock.block_no });
+    if (cached) {
+      emit(
+        'AG-2',
+        'Content Generator',
+        'success',
+        `💾 Bu blok için önbellekte kayıt bulundu ("${cached.title}") - agent çağrılmadan yüklendi (0 maliyet).`
+      );
+      return {
+        blocks: unitPlan.blocks,
+        targetBlockNo: targetBlock.block_no,
+        gradeLevel,
+        unitTitle,
+        className,
+        mode,
+        plan: normalizePlan(cached.presentation_flow || {}),
+        critique: null,
+        fromCache: true,
+        cachedLessonId: cached.id,
+      };
+    }
+  }
+
+  // --- AG-2 ⇄ AG-3 self-correction döngüsü ---
+  let plan = null;
+  let critique = null;
+  let revisionNotes = null;
+
+  for (let attempt = 1; attempt <= maxRevisions + 1; attempt += 1) {
+    try {
+      emit(
+        'AG-2',
+        'Content Generator',
+        'warn',
+        attempt === 1
+          ? `${targetBlock.block_no}. Ders için PPP akışı ve ${
+              mode === PEDAGOGY_MODES.LGS_MASTERY ? 'LGS soruları' : 'iletişimsel etkinlikler'
+            } üretiliyor…`
+          : `Ajan 3'ün talimatına göre plan revize ediliyor (deneme ${attempt})…`
+      );
+
+      plan = await generateBlockContent({
+        block: targetBlock,
+        gradeLevel,
+        mode,
+        contextNote,
+        learningOutcomes,
+        pastFeedback,
+        revisionNotes,
+      });
+      emit('AG-2', 'Content Generator', 'warn', `Taslak hazır: "${plan.title}".`);
+
+      emit(
+        'AG-3',
+        'Pedagogical Critic',
+        'info',
+        'Plan denetleniyor: LGS uyumluluğu, 40 dk zamanlama ve bilişsel yük kontrol ediliyor…'
+      );
+      critique = await critiquePlan({ plan, gradeLevel, mode });
+    } catch (error) {
+      emit('AG-2', 'Content Generator', 'error', `Üretim/denetim hatası: ${error.message}`);
+      throw error;
+    }
+
+    if (critique.approved) {
+      emit(
+        'AG-3',
+        'Pedagogical Critic',
+        'success',
+        `Revize onaylandı (Pedagoji Puanı: ${critique.score}/100). Kart oluşturuluyor.`
+      );
+      break;
+    }
+
+    const issuesText = critique.issues.length ? critique.issues.join('; ') : 'Genel kalite yetersiz.';
+    if (attempt <= maxRevisions) {
+      emit(
+        'AG-3',
+        'Pedagogical Critic',
+        'error',
+        `Plan reddedildi (Puan: ${critique.score}/100): ${issuesText} Revizeye gönderiliyor…`
+      );
+      revisionNotes = critique.revision_instructions || issuesText;
+    } else {
+      emit(
+        'AG-3',
+        'Pedagogical Critic',
+        'warn',
+        `Maksimum revizyon sayısına ulaşıldı (Puan: ${critique.score}/100). En iyi versiyon kullanılıyor: ${issuesText}`
+      );
+    }
+  }
+
+  return {
+    blocks: unitPlan.blocks,
+    targetBlockNo: targetBlock.block_no,
+    gradeLevel,
+    unitTitle,
+    className,
+    mode,
+    plan,
+    critique,
+    fromCache: false,
+  };
+}
+
+function formatFeedback(pastFeedback) {
+  return pastFeedback
+    .map((item) => `- [Ünite: ${item.unit_title || '—'}, Puan: ${item.rating ?? '—'}/5] "${item.feedback}"`)
+    .join('\n');
 }
 
 // ===========================================================================
@@ -443,4 +980,10 @@ function arr(value) {
 
 function str(value) {
   return value == null ? '' : String(value);
+}
+
+function toIntOrNull(value) {
+  if (value === '' || value == null) return null;
+  const parsed = Number.parseInt(value, 10);
+  return Number.isNaN(parsed) ? null : parsed;
 }

@@ -17,6 +17,7 @@ import {
   openListeningGeneratorModal,
   openVisualGeneratorModal,
 } from '../materialGeneratorModal.js';
+import { mountAutonomousUnitPanel } from '../autonomousUnitPanel.js';
 import * as curriculum from '../../services/curriculumService.js';
 import * as lessons from '../../services/lessonService.js';
 
@@ -29,6 +30,8 @@ const GRADES = [5, 6, 7, 8];
 
 export async function render(root) {
   setHTML(root, template());
+
+  initModeToggle(root);
 
   const form = qs('#studio-form', root);
   const gradeSelect = qs('#studio-grade', root);
@@ -222,66 +225,98 @@ export async function render(root) {
   }
 }
 
+/** Tekli Ders / Otonom Ünite Modu segmented control'ünü bağlar. */
+function initModeToggle(root) {
+  const toggleButtons = [...root.querySelectorAll('#studio-mode-toggle [data-mode]')];
+  const singleModeEl = qs('#studio-single-mode', root);
+  const autoModeEl = qs('#studio-auto-mode', root);
+  let autoMounted = false;
+
+  toggleButtons.forEach((button) =>
+    button.addEventListener('click', () => switchMode(button.dataset.mode))
+  );
+
+  function switchMode(mode) {
+    toggleButtons.forEach((button) => button.classList.toggle('is-active', button.dataset.mode === mode));
+    singleModeEl.hidden = mode !== 'single';
+    autoModeEl.hidden = mode !== 'auto';
+
+    if (mode === 'auto' && !autoMounted) {
+      autoMounted = true;
+      mountAutonomousUnitPanel(autoModeEl);
+    }
+  }
+}
+
 function template() {
   return `
-    <div class="studio-layout">
-      <!-- --------------------------- Form --------------------------- -->
-      <article class="card">
-        <div class="card__head">
-          <div>
-            <h2 class="card__title">🎯 Ders Parametreleri</h2>
-            <p class="card__desc">Agent bu bilgilere göre PPP tabanlı, tek bloklu ders planı üretir.</p>
-          </div>
-        </div>
+    <div class="mode-toggle" id="studio-mode-toggle" role="tablist">
+      <button class="mode-toggle__item is-active" type="button" data-mode="single" role="tab">🎯 Tekli Ders</button>
+      <button class="mode-toggle__item" type="button" data-mode="auto" role="tab">🤖 Otonom Ünite Modu</button>
+    </div>
 
-        <form class="stack" id="studio-form">
-          <div class="form-row">
-            <div class="field">
-              <label class="field__label" for="studio-grade">Sınıf seviyesi</label>
-              <select class="select" id="studio-grade" name="grade_level">
-                ${GRADES.map((g) => `<option value="${g}" ${g === 7 ? 'selected' : ''}>${g}. sınıf</option>`).join('')}
-              </select>
-            </div>
-
-            <div class="field">
-              <label class="field__label" for="studio-duration">Ders bloğu süresi (dk)</label>
-              <input class="input" id="studio-duration" name="duration" type="number" min="20" max="120" step="5" value="40" />
-            </div>
-          </div>
-
-          <div class="field">
-            <label class="field__label" for="studio-unit">Ünite / Konu (müfredattan seç)</label>
-            <select class="select" id="studio-unit" name="unit_title"></select>
-            <span class="field__hint" id="unit-hint">—</span>
-          </div>
-
-          <div class="field">
-            <label class="field__label" for="studio-unit-manual">…veya konuyu elle yazın</label>
-            <input class="input" id="studio-unit-manual" placeholder="Örn: Appearance - Describing People" />
-            <span class="field__hint">Doluysa bu alan, yukarıdaki müfredat seçimine göre önceliklidir.</span>
-          </div>
-
-          <div class="field">
-            <label class="field__label" for="studio-notes">Ek öğretmen notu / istemi</label>
-            <textarea class="textarea" id="studio-notes" name="notes" placeholder="Örn: Kelime ağırlıklı olsun · LGS paragrafı içersin · görsel materyal öner"></textarea>
-          </div>
-
-          <div class="form-actions">
-            <button class="btn btn--primary btn--block" type="submit" id="btn-agent">🪄 Agent ile Planla</button>
-          </div>
-        </form>
-      </article>
-
-      <!-- ------------------------- Canlı ders kartı ------------------------- -->
-      <div class="stack" id="lesson-output">
+    <div id="studio-single-mode">
+      <div class="studio-layout">
+        <!-- --------------------------- Form --------------------------- -->
         <article class="card">
-          <div class="empty">
-            <span class="empty__icon">🪄</span>
-            <span>Ders planı burada görünecek</span>
-            <span class="muted">Soldaki formu doldurup "Agent ile Planla" butonuna basın.</span>
+          <div class="card__head">
+            <div>
+              <h2 class="card__title">🎯 Ders Parametreleri</h2>
+              <p class="card__desc">Agent bu bilgilere göre PPP tabanlı, tek bloklu ders planı üretir.</p>
+            </div>
           </div>
+
+          <form class="stack" id="studio-form">
+            <div class="form-row">
+              <div class="field">
+                <label class="field__label" for="studio-grade">Sınıf seviyesi</label>
+                <select class="select" id="studio-grade" name="grade_level">
+                  ${GRADES.map((g) => `<option value="${g}" ${g === 7 ? 'selected' : ''}>${g}. sınıf</option>`).join('')}
+                </select>
+              </div>
+
+              <div class="field">
+                <label class="field__label" for="studio-duration">Ders bloğu süresi (dk)</label>
+                <input class="input" id="studio-duration" name="duration" type="number" min="20" max="120" step="5" value="40" />
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="field__label" for="studio-unit">Ünite / Konu (müfredattan seç)</label>
+              <select class="select" id="studio-unit" name="unit_title"></select>
+              <span class="field__hint" id="unit-hint">—</span>
+            </div>
+
+            <div class="field">
+              <label class="field__label" for="studio-unit-manual">…veya konuyu elle yazın</label>
+              <input class="input" id="studio-unit-manual" placeholder="Örn: Appearance - Describing People" />
+              <span class="field__hint">Doluysa bu alan, yukarıdaki müfredat seçimine göre önceliklidir.</span>
+            </div>
+
+            <div class="field">
+              <label class="field__label" for="studio-notes">Ek öğretmen notu / istemi</label>
+              <textarea class="textarea" id="studio-notes" name="notes" placeholder="Örn: Kelime ağırlıklı olsun · LGS paragrafı içersin · görsel materyal öner"></textarea>
+            </div>
+
+            <div class="form-actions">
+              <button class="btn btn--primary btn--block" type="submit" id="btn-agent">🪄 Agent ile Planla</button>
+            </div>
+          </form>
         </article>
+
+        <!-- ------------------------- Canlı ders kartı ------------------------- -->
+        <div class="stack" id="lesson-output">
+          <article class="card">
+            <div class="empty">
+              <span class="empty__icon">🪄</span>
+              <span>Ders planı burada görünecek</span>
+              <span class="muted">Soldaki formu doldurup "Agent ile Planla" butonuna basın.</span>
+            </div>
+          </article>
+        </div>
       </div>
     </div>
+
+    <div id="studio-auto-mode" hidden></div>
   `;
 }

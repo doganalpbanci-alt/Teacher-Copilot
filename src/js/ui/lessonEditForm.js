@@ -82,6 +82,15 @@ export function renderLessonEditFormHTML(lesson) {
         </div>
       </div>
 
+      <div class="field">
+        <span class="field__label">🎓 LGS Strateji &amp; Çeldirici Analizi</span>
+        <span class="field__hint">Yalnızca LGS Mastery modunda (8. sınıf, Otonom Ünite) doldurulur; diğer derslerde boş bırakılabilir.</span>
+        <div class="stack">
+          <textarea class="textarea" name="distractor_analysis" placeholder="Çeldirici analizi (her satır ayrı şık notu)" rows="3">${esc(plan.distractor_analysis.join('\n'))}</textarea>
+          <textarea class="textarea" name="teacher_strategy_script" placeholder="Öğretmen soru çözüm stratejisi" rows="3">${esc(plan.teacher_strategy_script)}</textarea>
+        </div>
+      </div>
+
       <div class="form-actions">
         <button class="btn btn--primary" type="submit">💾 Değişiklikleri Kaydet</button>
         <button class="btn" type="button" data-cancel-edit>İptal</button>
@@ -136,6 +145,8 @@ export function readLessonEditForm(form) {
       time: value('wrap_up_hub.time'),
       recommended_hub_game: value('wrap_up_hub.recommended_hub_game'),
     },
+    distractor_analysis: lines(value('distractor_analysis')),
+    teacher_strategy_script: value('teacher_strategy_script'),
   };
 
   return {

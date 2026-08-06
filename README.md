@@ -4,9 +4,10 @@ MEB müfredatı uyumlu **ders planlama ve materyal üretim asistanı**.
 HTML / CSS / vanilla JS tabanlı, modüler bir arayüz; veri katmanı **Supabase** üzerinde çalışır.
 İleride **Proje A (Classroom Hub)** veritabanı ile entegre olacak şekilde tasarlanmıştır.
 
-> **Durum:** v0.3.0. Güvenlik yapılandırması, veritabanı şeması, veri erişim katmanı,
-> UI iskeleti, **Pedagojik Ders Planlayıcı Agent Engine**, PDF metin ayıklama, 3 materyal
-> alt-üreticisi (oyun/dinleme/görsel) ve arşivde satır içi düzenleme + feedback loop hazır.
+> **Durum:** v0.4.0. Güvenlik yapılandırması, veritabanı şeması, veri erişim katmanı,
+> UI iskeleti, tekli ders Agent Engine'i, PDF metin ayıklama, 3 materyal alt-üreticisi,
+> arşivde satır içi düzenleme + feedback loop VE **Otonom Ünite Modu** (3 aşamalı
+> Multi-Agent Pipeline + self-correction + canlı ajan akışı + 0 maliyetli önbellekleme) hazır.
 
 ---
 
@@ -106,6 +107,8 @@ girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile t
             ├── dom.js                     # DOM yardımcıları, toast, dropzone
             ├── apiSettingsModal.js        # ⚙️ API Ayarları modalı
             ├── materialGeneratorModal.js  # 🎮/🎧/📺 materyal üretici modalı (sandbox'lı oyun önizleme)
+            ├── agentThoughtStreamModal.js # 🧠 Canlı Ajan Akışı - pipeline'ın gerçek zamanlı log paneli
+            ├── autonomousUnitPanel.js     # 🤖 Otonom Ünite Modu paneli (Ders Planla'nın 2. modu)
             ├── lessonCard.js              # Zaman çizelgeli kart render'ı (Studio + Arşiv ortak)
             ├── lessonEditForm.js          # Arşivde satır içi düzenleme formu
             └── views/                      # 4 ana sekme
@@ -118,7 +121,7 @@ girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile t
 | Sekme | Durum |
 | --- | --- |
 | 📁 **Müfredat & MEB Kitapları** | CSV/JSON yıllık plan içe aktarma ✅ · PDF'ten tarayıcı içi metin ayıklama (pdf.js) ✅ |
-| 🪄 **Ders Planla (AI Studio)** | Form ✅ · Agent ile canlı JSON üretimi ✅ · Zaman çizelgeli kart ✅ · Supabase'e kaydet ✅ · 3 materyal alt-üreticisi ✅ |
+| 🪄 **Ders Planla (AI Studio)** | **Tekli Ders**: form ✅ · canlı JSON üretimi ✅ · zaman çizelgeli kart ✅ · kaydet ✅ · 3 materyal alt-üreticisi ✅ — **Otonom Ünite Modu**: 3 aşamalı Multi-Agent Pipeline ✅ · canlı ajan akışı ✅ · self-correction ✅ · önbellekleme ✅ |
 | 📚 **Geçmiş Ders Arşivi** | Listeleme, filtre, arama, satır içi düzenleme, feedback + puanlama ✅ |
 | 🎮 **Hub Materyal Bağlantısı** | Materyal listesi + payload üretimi + JSON dışa aktarım ✅ · Hub API push ⏳ |
 
@@ -151,6 +154,62 @@ form otomatik olarak "⚙️ API Ayarları" penceresini açar.
 Arşiv'de daha önce girilmiş öğretmen geri bildirimleri (`teacher_feedback`, aynı ünite
 öncelikli, en fazla 5 kayıt) otomatik olarak toplanıp agent'ın prompt'una eklenir; sistem
 talimatı, düşük puanlı/olumsuz dönütlerdeki sorunları yeni planda tekrarlamamasını söyler.
+
+### 🤖 Otonom Ünite Modu - 3 Aşamalı Multi-Agent Pipeline
+
+**Ders Planla** sekmesinin üstündeki **🎯 Tekli Ders / 🤖 Otonom Ünite Modu** anahtarıyla
+geçilir. Bu modda tek bir ders yerine bir ÜNİTE planlanır; `agentEngine.js#runUnitPipeline`
+üç ajanı sırayla (gerekirse döngüsel olarak) çalıştırır:
+
+1. **AG-1 Curriculum Planner** — üniteyi 3-6 adet 40 dakikalık ders bloğuna böler. Serbest
+   metin girdisi verilmişse (aşağıya bakın) sınıf/ünite/blok/bağlamı da bu adımda çıkarır.
+2. **AG-2 Content Generator** — istenen blok için tam PPP planı üretir; sınıf seviyesine göre
+   **Kademeli Mod**'a uyar (aşağıya bakın).
+3. **AG-3 Pedagogical Critic (Self-Reflective Evaluator)** — planı zamanlama (40 dk sınırı),
+   bilişsel yük ve LGS uyumluluğu açısından KATI biçimde denetler, 0-100 pedagoji puanı verir.
+   85 altı puan **REDDEDİLİR**; AG-3'ün somut düzeltme talimatıyla AG-2 yeniden çağrılır. Bu
+   döngü en fazla **2 revizyon** (toplam 3 deneme) ile sınırlıdır - onay gelmese bile en iyi
+   versiyon, düşük puan uyarısıyla birlikte gösterilir (sonsuz döngü/maliyet riski olmaz).
+
+**🧠 Canlı Ajan Akışı (Live Agent Mission Control):** Pipeline çalışırken terminal görünümlü
+bir panel açılır ve her ajan çağrısının başlama/bitme anında gerçek zamanlı log satırları
+yayınlanır (`ui/agentThoughtStreamModal.js`) - örn:
+
+```
+[AG-1: Curriculum Planner] 🔵 "Friendship" ünitesi 4 ders bloğuna bölünüyor…
+[AG-2: Content Generator] 🟡 2. Ders için PPP akışı ve LGS soruları üretiliyor…
+[AG-3: Pedagogical Critic] 🔴 Plan reddedildi (Puan: 62/100): Çeldirici analizi eksik…
+[AG-3: Pedagogical Critic] 🟢 Revize onaylandı (Pedagoji Puanı: 95/100). Kart oluşturuluyor.
+```
+
+Bu satırlar **simülasyon değildir** - her biri pipeline'ın o an gerçekten yaptığı bir OpenAI
+çağrısına birebir karşılık gelir.
+
+**🎯 Kademeli Mod Mimarisi (grade-based pedagogy):** Sınıf seçimine göre AG-2'nin sistem
+promptu otomatik değişir, ayrı bir seçici yoktur:
+
+| Sınıf | Mod | İçerik |
+| --- | --- | --- |
+| 5, 6, 7 | 🎮 Communicative & Interactive | Oyunlaştırılmış öğrenme, dinleme/konuşma ağırlıklı, kelime odaklı, hafif ders sonu alıştırması |
+| 8 | 🎯 LGS Mastery & Strategy | Dersin ≥%40'ı LGS soru çözümü, Yeni Nesil (tablo/grafik/diyalog) soru tipi, **Çeldirici Analizi**, **Öğretmen Soru Çözüm Stratejisi Script'i** |
+
+LGS Mastery modunda üretilen ek alanlar (`distractor_analysis`, `teacher_strategy_script`),
+ders kartında "🎓 LGS Strateji & Çeldirici Analizi" adında ayrı bir zaman çizelgesi adımı
+olarak (yalnızca doluysa) görüntülenir ve arşivde de düzenlenebilir.
+
+**🤖 Tek Cümle ile Otonom Girdi:** "Otonom Asistan Girdisi" kutusuna örneğin *"Yarın 8-A ile
+Friendship 3. derse giriyoruz, geçen ders okumada zorlandılar"* yazmak yeterlidir - AG-1 bu
+cümleden sınıfı, üniteyi, ders bloğunu ve bağlamı (şube adı dahil) otomatik çıkarır; form
+alanları yalnızca cümlede belirtilmeyen bilgiler için yedek olarak kullanılır. Şube adı
+(“8-A”) veritabanında ayrı bir sütun olarak tutulmaz, yalnızca o üretim için agent'a bağlam
+notu olarak geçirilir.
+
+**💾 0 Maliyetli Önbellekleme:** `lesson_plans` tablosuna eklenen `block_no` sütunu ile
+(sınıf, ünite, blok no) üçlüsü indekslenir. Aynı sorgu (örn. "8. sınıf Friendship 3. ders")
+tekrar geldiğinde `lessonService.findCachedBlock()` kaydı doğrudan Supabase'den döner - AG-2/
+AG-3 hiç çağrılmaz, Canlı Ajan Akışı'nda "💾 önbellekte bulundu" satırı görünür. Blok
+haritasındaki her ders, tıklanarak ayrı ayrı üretilir/görüntülenir (lazy: yalnızca istenen
+blok tam üretilir, diğerleri AG-1'in taslak başlık/odak bilgisiyle bekler).
 
 ### 🧪 Materyal Alt-Üreticileri (sub-agents)
 
@@ -197,7 +256,7 @@ sinif,hafta,unite_no,unite_adi,kazanimlar
 | --- | --- |
 | `curriculum_plans` | MEB yıllık planı: sınıf, ünite, hafta, kazanımlar (JSONB) |
 | `meb_books` | Ders kitabı PDF URL'i + çıkarılan metin |
-| `lesson_plans` | Ders planı: PPP akışı (JSONB), dinleme metni, oyun verisi, feedback, puan |
+| `lesson_plans` | Ders planı: PPP akışı (JSONB), dinleme metni, oyun verisi, feedback, puan, `block_no` (Otonom Ünite önbellek anahtarı) |
 | `materials` | Derse bağlı materyaller: `GAME` / `WORKSHEET` / `LISTENING` / `SLIDE` |
 
 ---
@@ -209,3 +268,6 @@ sinif,hafta,unite_no,unite_adi,kazanimlar
 3. Agent anahtarını sunucu tarafına taşıyan bir backend/serverless proxy (BYOK riskini ortadan kaldırmak için).
 4. Taranmış (görsel tabanlı, metin katmanı olmayan) PDF'ler için OCR desteği - şu an yalnızca
    metin katmanı olan PDF'lerden ayıklama yapılabiliyor.
+5. Otonom Ünite Modu'nda önbelleği bilerek yoksayıp bir bloğu yeniden ürettirecek açık bir
+   "🔁 Yeniden Üret" butonu (şu an yalnızca ilk üretimde önbellek kontrolü var; mevcut bir
+   kaydı zorla yenilemek için Arşiv'den silip tekrar üretmek gerekiyor).
