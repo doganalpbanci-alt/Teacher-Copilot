@@ -1,0 +1,207 @@
+/* ---------------------------------------------------------------------------
+   views.css - sekmelere özgü stiller
+   --------------------------------------------------------------------------- */
+
+/* ------------------------- Ortak: bölüm başlığı --------------------------- */
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 14px;
+  color: var(--c-text-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* --------------------------- Kazanım rozetleri ---------------------------- */
+.outcome-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.outcome-list li {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+  font-size: 12px;
+  color: var(--c-text-soft);
+}
+
+/* ------------------------------ AI Studio -------------------------------- */
+.studio-layout {
+  display: grid;
+  gap: var(--space-5);
+  grid-template-columns: minmax(300px, 380px) 1fr;
+  align-items: start;
+}
+
+@media (max-width: 1000px) {
+  .studio-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ppp-flow {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+}
+
+.ppp-step {
+  padding: var(--space-4);
+  border-radius: var(--radius);
+  border: 1px dashed var(--c-border);
+  background: var(--c-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 130px;
+}
+
+.ppp-step__no {
+  font-size: 11px;
+  color: var(--c-text-dim);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ppp-step__title {
+  font-weight: 620;
+  font-size: 14px;
+}
+
+.ppp-step__body {
+  font-size: 12.5px;
+  color: var(--c-text-dim);
+}
+
+/* ------------------------------- Arşiv ----------------------------------- */
+.lesson-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  background: var(--c-surface);
+  transition: border-color var(--transition), transform var(--transition);
+}
+
+.lesson-card:hover {
+  border-color: color-mix(in srgb, var(--c-primary) 45%, transparent);
+  transform: translateY(-1px);
+}
+
+.lesson-card__title {
+  font-size: 15px;
+  font-weight: 620;
+}
+
+.lesson-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lesson-card__actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.rating {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.rating__star {
+  background: none;
+  border: none;
+  padding: 0 1px;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  filter: grayscale(1);
+  opacity: 0.45;
+  transition: opacity var(--transition), filter var(--transition);
+}
+
+.rating__star.is-on {
+  filter: none;
+  opacity: 1;
+}
+
+.filters {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 2fr 1fr 1fr auto;
+  align-items: end;
+}
+
+@media (max-width: 760px) {
+  .filters {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* -------------------------------- Hub ------------------------------------ */
+.material-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  background: var(--c-surface);
+}
+
+.material-row__type {
+  flex: none;
+  width: 96px;
+}
+
+.material-row__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.material-row__name {
+  font-size: 14px;
+  font-weight: 560;
+}
+
+.material-row__desc {
+  font-size: 12.5px;
+  color: var(--c-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hub-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius);
+  border: 1px solid var(--c-border);
+  background: var(--c-surface-2);
+}
+
+/* JSON önizleme */
+.code-preview {
+  margin: 0;
+  padding: var(--space-4);
+  border-radius: var(--radius);
+  background: var(--c-bg);
+  border: 1px solid var(--c-border);
+  color: var(--c-text-soft);
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre;
+}

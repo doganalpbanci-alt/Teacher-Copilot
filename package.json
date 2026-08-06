@@ -1,0 +1,18 @@
+{
+  "name": "ai-lesson-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AI Lesson Studio & Copilot - Ders planlama ve materyal üretim asistanı",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.4"
+  },
+  "devDependencies": {
+    "vite": "^5.4.8"
+  }
+}

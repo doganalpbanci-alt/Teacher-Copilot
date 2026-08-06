@@ -1,0 +1,310 @@
+/**
+ * curriculumView.js - 📁 Müfredat & MEB Kitapları
+ * ---------------------------------------------------------------------------
+ * - MEB yıllık planını CSV/JSON olarak yükleme ve tabloya yazma
+ * - MEB kitap PDF'ini yükleme (Storage) ve çıkarılan metni kaydetme
+ */
+
+import { setHTML, qs, esc, toast, formatDate, bindDropzone } from '../dom.js';
+import { parseCsv, readFileAsText, mapCurriculumRow } from '../../utils/fileParser.js';
+import * as curriculum from '../../services/curriculumService.js';
+import * as books from '../../services/bookService.js';
+
+export const meta = {
+  title: 'Müfredat & MEB Kitapları',
+  subtitle: 'MEB yıllık planını ve ders kitaplarını sisteme yükleyin.',
+};
+
+export async function render(root) {
+  setHTML(root, template());
+
+  bindDropzone(qs('#plan-dropzone', root), handlePlanFiles);
+  bindDropzone(qs('#pdf-dropzone', root), handlePdfFiles);
+
+  qs('#plan-grade-filter', root).addEventListener('change', refreshPlans);
+  qs('#book-form', root).addEventListener('submit', handleBookText);
+
+  await Promise.all([refreshPlans(), refreshBooks()]);
+
+  /* ----------------------------- Yıllık plan ----------------------------- */
+
+  async function handlePlanFiles(files) {
+    const file = files[0];
+    try {
+      const text = await readFileAsText(file);
+      const rows = file.name.toLowerCase().endsWith('.json')
+        ? JSON.parse(text)
+        : parseCsv(text);
+
+      const list = Array.isArray(rows) ? rows : rows?.plans ?? [];
+      if (!list.length) {
+        toast('Dosyada kayıt bulunamadı.', 'error');
+        return;
+      }
+
+      const mapped = list.map(mapCurriculumRow).filter((row) => row.grade_level != null);
+      if (!mapped.length) {
+        toast('Zorunlu "sinif / grade_level" sütunu bulunamadı.', 'error');
+        return;
+      }
+
+      await curriculum.importPlans(mapped);
+      toast(`${mapped.length} plan kaydı içe aktarıldı.`, 'success');
+      await refreshPlans();
+    } catch (error) {
+      console.error(error);
+      toast(`Yükleme başarısız: ${error.message}`, 'error');
+    }
+  }
+
+  async function refreshPlans() {
+    const target = qs('#plan-table-body', root);
+    const gradeValue = qs('#plan-grade-filter', root).value;
+    const gradeLevel = gradeValue ? Number(gradeValue) : undefined;
+
+    try {
+      const plans = await curriculum.listPlans({ gradeLevel });
+      qs('#plan-count', root).textContent = `${plans.length} kayıt`;
+
+      if (!plans.length) {
+        target.innerHTML = `<tr><td colspan="6" class="muted">Henüz plan yüklenmedi.</td></tr>`;
+        return;
+      }
+
+      target.innerHTML = plans
+        .map(
+          (plan) => `
+        <tr>
+          <td>${esc(plan.grade_level)}</td>
+          <td>${esc(plan.week_no ?? '—')}</td>
+          <td>${esc(plan.unit_no ?? '—')}</td>
+          <td>${esc(plan.unit_title ?? '—')}</td>
+          <td>
+            <ul class="outcome-list">
+              ${(plan.learning_outcomes ?? [])
+                .map((outcome) => `<li>${esc(outcome)}</li>`)
+                .join('') || '<li class="muted">—</li>'}
+            </ul>
+          </td>
+          <td>
+            <button class="btn btn--sm btn--danger" data-delete-plan="${esc(plan.id)}">Sil</button>
+          </td>
+        </tr>`
+        )
+        .join('');
+
+      target.querySelectorAll('[data-delete-plan]').forEach((button) =>
+        button.addEventListener('click', async () => {
+          await curriculum.deletePlan(button.dataset.deletePlan);
+          toast('Plan kaydı silindi.');
+          await refreshPlans();
+        })
+      );
+    } catch (error) {
+      console.error(error);
+      target.innerHTML = `<tr><td colspan="6" class="muted">Yüklenemedi: ${esc(error.message)}</td></tr>`;
+    }
+  }
+
+  /* ------------------------------ MEB kitap ------------------------------ */
+
+  async function handlePdfFiles(files) {
+    const file = files[0];
+    const gradeLevel = Number(qs('#book-grade', root).value);
+
+    if (!gradeLevel) {
+      toast('Önce sınıf seviyesi seçin.', 'error');
+      return;
+    }
+
+    try {
+      const pdfUrl = await books.uploadBookPdf(file, gradeLevel);
+      await books.createBook({ grade_level: gradeLevel, pdf_url: pdfUrl });
+      toast(
+        pdfUrl
+          ? 'PDF yüklendi ve kaydedildi.'
+          : 'Demo mod: dosya yüklenmedi, kayıt yerel olarak oluşturuldu.',
+        pdfUrl ? 'success' : 'info'
+      );
+      await refreshBooks();
+    } catch (error) {
+      console.error(error);
+      toast(`PDF yüklenemedi: ${error.message}`, 'error');
+    }
+  }
+
+  async function handleBookText(event) {
+    event.preventDefault();
+    const gradeLevel = Number(qs('#book-grade', root).value);
+    const text = qs('#book-text', root).value.trim();
+
+    if (!gradeLevel || !text) {
+      toast('Sınıf seviyesi ve metin alanı zorunlu.', 'error');
+      return;
+    }
+
+    try {
+      await books.createBook({ grade_level: gradeLevel, extracted_text: text });
+      qs('#book-text', root).value = '';
+      toast('Kitap metni kaydedildi.', 'success');
+      await refreshBooks();
+    } catch (error) {
+      console.error(error);
+      toast(`Kaydedilemedi: ${error.message}`, 'error');
+    }
+  }
+
+  async function refreshBooks() {
+    const target = qs('#book-list', root);
+    try {
+      const list = await books.listBooks();
+      if (!list.length) {
+        target.innerHTML = `<div class="empty"><span class="empty__icon">📕</span><span>Henüz kitap kaydı yok.</span></div>`;
+        return;
+      }
+
+      target.innerHTML = list
+        .map(
+          (book) => `
+        <div class="material-row">
+          <span class="pill pill--primary material-row__type">${esc(book.grade_level)}. sınıf</span>
+          <div class="material-row__body">
+            <div class="material-row__name">${
+              book.pdf_url
+                ? `<a href="${esc(book.pdf_url)}" target="_blank" rel="noopener">PDF dosyası</a>`
+                : 'Metin kaydı'
+            }</div>
+            <div class="material-row__desc">${
+              book.extracted_text
+                ? `${esc(book.extracted_text.slice(0, 120))}…`
+                : 'Metin henüz çıkarılmadı'
+            }</div>
+          </div>
+          <span class="muted">${formatDate(book.created_at)}</span>
+          <button class="btn btn--sm btn--danger" data-delete-book="${esc(book.id)}">Sil</button>
+        </div>`
+        )
+        .join('');
+
+      target.querySelectorAll('[data-delete-book]').forEach((button) =>
+        button.addEventListener('click', async () => {
+          await books.deleteBook(button.dataset.deleteBook);
+          toast('Kitap kaydı silindi.');
+          await refreshBooks();
+        })
+      );
+    } catch (error) {
+      console.error(error);
+      target.innerHTML = `<div class="empty">Yüklenemedi: ${esc(error.message)}</div>`;
+    }
+  }
+}
+
+function gradeOptions(selected = '') {
+  return [5, 6, 7, 8, 9, 10, 11, 12]
+    .map(
+      (grade) =>
+        `<option value="${grade}" ${String(grade) === String(selected) ? 'selected' : ''}>${grade}. sınıf</option>`
+    )
+    .join('');
+}
+
+function template() {
+  return `
+    <section class="grid grid--2">
+      <!-- ------------------------- Yıllık plan ------------------------- -->
+      <article class="card">
+        <div class="card__head">
+          <div>
+            <h2 class="card__title">📄 MEB Yıllık Planı</h2>
+            <p class="card__desc">CSV veya JSON dosyasını yükleyin; ünite, hafta ve kazanımlar ayrıştırılır.</p>
+          </div>
+        </div>
+
+        <div class="dropzone" id="plan-dropzone">
+          <span class="dropzone__icon">⬆️</span>
+          <span class="dropzone__title">Dosyayı sürükleyin veya seçin</span>
+          <span class="dropzone__hint">.csv / .json · sütunlar: sinif, hafta, unite_no, unite_adi, kazanimlar</span>
+          <input type="file" accept=".csv,.json,text/csv,application/json" />
+        </div>
+      </article>
+
+      <!-- -------------------------- MEB kitap -------------------------- -->
+      <article class="card">
+        <div class="card__head">
+          <div>
+            <h2 class="card__title">📕 MEB Ders Kitabı</h2>
+            <p class="card__desc">PDF'i depoya yükleyin veya çıkarılmış metni yapıştırın.</p>
+          </div>
+        </div>
+
+        <form class="stack" id="book-form">
+          <div class="field">
+            <label class="field__label" for="book-grade">Sınıf seviyesi</label>
+            <select class="select" id="book-grade">${gradeOptions(7)}</select>
+          </div>
+
+          <div class="dropzone" id="pdf-dropzone">
+            <span class="dropzone__icon">📎</span>
+            <span class="dropzone__title">PDF yükle</span>
+            <span class="dropzone__hint">Supabase Storage · bucket: meb-books</span>
+            <input type="file" accept="application/pdf,.pdf" />
+          </div>
+
+          <div class="field">
+            <label class="field__label" for="book-text">Çıkarılan metin (opsiyonel)</label>
+            <textarea class="textarea" id="book-text" placeholder="Kitaptan çıkarılan düz metni buraya yapıştırın…"></textarea>
+            <span class="field__hint">Otomatik PDF metin çıkarma sonraki sürümde eklenecek.</span>
+          </div>
+
+          <div class="form-actions">
+            <button class="btn btn--primary" type="submit">Metni Kaydet</button>
+          </div>
+        </form>
+      </article>
+    </section>
+
+    <!-- ------------------------ Yüklü kitaplar ------------------------- -->
+    <section class="card">
+      <div class="card__head">
+        <h2 class="card__title">📚 Yüklü Kitap Kayıtları</h2>
+      </div>
+      <div class="stack" id="book-list"></div>
+    </section>
+
+    <!-- ------------------------- Plan tablosu -------------------------- -->
+    <section class="card">
+      <div class="card__head">
+        <div>
+          <h2 class="card__title">🗓️ Müfredat Kayıtları</h2>
+          <p class="card__desc" id="plan-count">—</p>
+        </div>
+        <div class="field">
+          <label class="field__label" for="plan-grade-filter">Sınıf</label>
+          <select class="select" id="plan-grade-filter">
+            <option value="">Tümü</option>
+            ${gradeOptions()}
+          </select>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Sınıf</th>
+              <th>Hafta</th>
+              <th>Ünite</th>
+              <th>Ünite Adı</th>
+              <th>Kazanımlar</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="plan-table-body">
+            <tr><td colspan="6" class="muted">Yükleniyor…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}

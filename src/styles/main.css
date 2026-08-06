@@ -1,0 +1,5 @@
+/* AI Lesson Studio & Copilot - stil giriş noktası */
+@import './base.css';
+@import './layout.css';
+@import './components.css';
+@import './views.css';

@@ -1,0 +1,131 @@
+/* ---------------------------------------------------------------------------
+   base.css - reset, tasarım token'ları, tipografi
+   --------------------------------------------------------------------------- */
+
+:root {
+  /* Renk paleti */
+  --c-bg: #0f1420;
+  --c-bg-soft: #151c2c;
+  --c-surface: #1a2233;
+  --c-surface-2: #212b40;
+  --c-border: #2b3854;
+  --c-text: #e8edf7;
+  --c-text-soft: #a3b0c9;
+  --c-text-dim: #6e7c99;
+
+  --c-primary: #7c5cff;
+  --c-primary-soft: rgba(124, 92, 255, 0.16);
+  --c-accent: #34d3b3;
+  --c-accent-soft: rgba(52, 211, 179, 0.14);
+  --c-warn: #ffb648;
+  --c-danger: #ff6b81;
+
+  /* Ölçüler */
+  --sidebar-w: 268px;
+  --radius-sm: 8px;
+  --radius: 14px;
+  --radius-lg: 20px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+
+  --font: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+
+  --transition: 160ms ease;
+}
+
+/* Açık tema (sistem tercihi) */
+@media (prefers-color-scheme: light) {
+  :root {
+    --c-bg: #f5f7fb;
+    --c-bg-soft: #ffffff;
+    --c-surface: #ffffff;
+    --c-surface-2: #f0f3f9;
+    --c-border: #dfe5f0;
+    --c-text: #16203a;
+    --c-text-soft: #4c5b7a;
+    --c-text-dim: #8592ad;
+    --shadow: 0 10px 30px rgba(24, 39, 75, 0.08);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--c-text);
+  background: var(--c-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+p {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--c-primary);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--c-border);
+  border-radius: 999px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--c-primary);
+  outline-offset: 2px;
+}

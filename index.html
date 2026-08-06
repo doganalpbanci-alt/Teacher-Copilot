@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Lesson Studio &amp; Copilot</title>
+    <meta
+      name="description"
+      content="Ders planlama ve materyal üretim asistanı - MEB müfredatı uyumlu."
+    />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🪄</text></svg>" />
+    <link rel="stylesheet" href="/src/styles/main.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- ================= SIDEBAR ================= -->
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar__brand">
+          <span class="sidebar__logo">🪄</span>
+          <div class="sidebar__brand-text">
+            <strong>AI Lesson Studio</strong>
+            <small>&amp; Copilot</small>
+          </div>
+        </div>
+
+        <nav class="sidebar__nav" aria-label="Ana menü">
+          <button class="nav-item is-active" data-view="curriculum" type="button">
+            <span class="nav-item__icon">📁</span>
+            <span class="nav-item__label">Müfredat &amp; MEB Kitapları</span>
+          </button>
+          <button class="nav-item" data-view="studio" type="button">
+            <span class="nav-item__icon">🪄</span>
+            <span class="nav-item__label">Ders Planla (AI Studio)</span>
+          </button>
+          <button class="nav-item" data-view="archive" type="button">
+            <span class="nav-item__icon">📚</span>
+            <span class="nav-item__label">Geçmiş Ders Arşivi</span>
+          </button>
+          <button class="nav-item" data-view="hub" type="button">
+            <span class="nav-item__icon">🎮</span>
+            <span class="nav-item__label">Hub Materyal Bağlantısı</span>
+          </button>
+        </nav>
+
+        <div class="sidebar__footer">
+          <div class="conn-badge" id="conn-badge" title="Veri kaynağı durumu">
+            <span class="conn-badge__dot"></span>
+            <span class="conn-badge__text">Bağlantı kontrol ediliyor…</span>
+          </div>
+          <small class="sidebar__version">v0.1.0 · iskelet sürüm</small>
+        </div>
+      </aside>
+
+      <!-- ================= MAIN ================= -->
+      <div class="main">
+        <header class="topbar">
+          <button
+            class="icon-btn topbar__menu"
+            id="sidebar-toggle"
+            type="button"
+            aria-label="Menüyü aç/kapat"
+          >
+            ☰
+          </button>
+          <div class="topbar__titles">
+            <h1 class="topbar__title" id="view-title">Müfredat &amp; MEB Kitapları</h1>
+            <p class="topbar__subtitle" id="view-subtitle">
+              MEB yıllık planını ve ders kitaplarını sisteme yükleyin.
+            </p>
+          </div>
+          <div class="topbar__actions">
+            <span class="pill" id="env-pill">Ortam: —</span>
+          </div>
+        </header>
+
+        <main class="view" id="view-root" tabindex="-1">
+          <!-- Aktif görünüm JS ile buraya render edilir -->
+        </main>
+      </div>
+    </div>
+
+    <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+    <script type="module" src="/src/js/app.js"></script>
+  </body>
+</html>
