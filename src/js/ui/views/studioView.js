@@ -16,6 +16,7 @@ import {
   openGameGeneratorModal,
   openListeningGeneratorModal,
   openVisualGeneratorModal,
+  openWorksheetGeneratorModal,
 } from '../materialGeneratorModal.js';
 import { mountAutonomousUnitPanel } from '../autonomousUnitPanel.js';
 import * as curriculum from '../../services/curriculumService.js';
@@ -185,6 +186,9 @@ export async function render(root) {
     );
     qs('#btn-gen-visual', outputContainer).addEventListener('click', () =>
       openVisualGeneratorModal(lastPlan, lastMeta, () => lastSavedLessonId)
+    );
+    qs('#btn-gen-worksheet', outputContainer).addEventListener('click', () =>
+      openWorksheetGeneratorModal(lastPlan, lastMeta, () => lastSavedLessonId)
     );
   }
 

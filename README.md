@@ -4,12 +4,14 @@ MEB müfredatı uyumlu **ders planlama ve materyal üretim asistanı**.
 HTML / CSS / vanilla JS tabanlı, modüler bir arayüz; veri katmanı **Supabase** üzerinde çalışır.
 İleride **Proje A (Classroom Hub)** veritabanı ile entegre olacak şekilde tasarlanmıştır.
 
-> **Durum:** v0.5.0. Güvenlik yapılandırması, veritabanı şeması, veri erişim katmanı,
-> UI iskeleti, tekli ders Agent Engine'i, PDF metin ayıklama, 3 materyal alt-üreticisi,
+> **Durum:** v0.6.0. Güvenlik yapılandırması, veritabanı şeması, veri erişim katmanı,
+> UI iskeleti, tekli ders Agent Engine'i, PDF metin ayıklama, 4 materyal alt-üreticisi,
 > arşivde satır içi düzenleme + feedback loop VE **Otonom Ünite Modu** (3 aşamalı
 > Multi-Agent Pipeline + self-correction + canlı ajan akışı + 0 maliyetli önbellekleme +
 > zorla yeniden üretim) hazır. Ayrıca **Yıllık Plan Ayrıştırıcı** ile PDF halindeki MEB
-> yıllık planları da agent yardımıyla içe aktarılabiliyor.
+> yıllık planları da agent yardımıyla içe aktarılabiliyor; Otonom Ünite Modu'na eklenen
+> **Playful Summer School** modu, 1-4. sınıf karma yaz okulu gruplarına yönelik çok
+> günlü, eğlenceli/etkinlik tabanlı program üretebiliyor.
 
 ---
 
@@ -123,7 +125,7 @@ girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile t
 | Sekme | Durum |
 | --- | --- |
 | 📁 **Müfredat & MEB Kitapları** | CSV/JSON yıllık plan içe aktarma ✅ · **PDF yıllık plan → Yıllık Plan Ayrıştırıcı agent** ✅ · PDF'ten tarayıcı içi metin ayıklama (pdf.js) ✅ |
-| 🪄 **Ders Planla (AI Studio)** | **Tekli Ders**: form ✅ · canlı JSON üretimi ✅ · zaman çizelgeli kart ✅ · kaydet ✅ · 3 materyal alt-üreticisi ✅ · boş kelime listesinde oyun üretim uyarısı ✅ — **Otonom Ünite Modu**: 3 aşamalı Multi-Agent Pipeline ✅ · canlı ajan akışı ✅ · self-correction ✅ · önbellekleme ✅ · 🔁 zorla yeniden üretim ✅ · son görüntülenen bloğu hatırlama ✅ |
+| 🪄 **Ders Planla (AI Studio)** | **Tekli Ders**: form ✅ · canlı JSON üretimi ✅ · zaman çizelgeli kart ✅ · kaydet ✅ · 4 materyal alt-üreticisi ✅ · boş kelime listesinde oyun üretim uyarısı ✅ — **Otonom Ünite Modu**: 3 aşamalı Multi-Agent Pipeline ✅ · canlı ajan akışı ✅ · self-correction ✅ · önbellekleme ✅ · 🔁 zorla yeniden üretim ✅ · son görüntülenen bloğu hatırlama ✅ · **🎈 Playful Summer School modu (1-4. sınıf karma yaz okulu)** ✅ |
 | 📚 **Geçmiş Ders Arşivi** | Listeleme, filtre, arama, satır içi düzenleme, feedback + puanlama ✅ |
 | 🎮 **Hub Materyal Bağlantısı** | Materyal listesi + payload üretimi + JSON dışa aktarım ✅ · satır silme ✅ · Hub API push ⏳ |
 
@@ -192,12 +194,42 @@ promptu otomatik değişir, ayrı bir seçici yoktur:
 
 | Sınıf | Mod | İçerik |
 | --- | --- | --- |
+| 🎈 0 (Yaz Okulu / 1-4. Sınıf Karma) | 🎈 Playful Summer School | Tamamen eğlenceli/etkinlik tabanlı (şarkı, TPR, oyun), sunum akışlı, dilbilgisi metadili yok - aşağıya bakın |
 | 5, 6, 7 | 🎮 Communicative & Interactive | Oyunlaştırılmış öğrenme, dinleme/konuşma ağırlıklı, kelime odaklı, hafif ders sonu alıştırması |
 | 8 | 🎯 LGS Mastery & Strategy | Dersin ≥%40'ı LGS soru çözümü, Yeni Nesil (tablo/grafik/diyalog) soru tipi, **Çeldirici Analizi**, **Öğretmen Soru Çözüm Stratejisi Script'i** |
 
 LGS Mastery modunda üretilen ek alanlar (`distractor_analysis`, `teacher_strategy_script`),
 ders kartında "🎓 LGS Strateji & Çeldirici Analizi" adında ayrı bir zaman çizelgesi adımı
 olarak (yalnızca doluysa) görüntülenir ve arşivde de düzenlenebilir.
+
+**🎈 Playful Summer School modu (1-4. sınıf karma yaz okulu):** Sınıf seçicideki
+"🎈 Yaz Okulu (1-4. Sınıf Karma)" seçeneği gerçek bir MEB sınıf seviyesi DEĞİL, bir
+sentinel değerdir (`grade_level = 0`) - seçildiğinde müfredat/ünite dropdown'u boş kalır
+(bu yaş grubu için MEB müfredat tablosu yok) ve bir uyarı kutusu görünür. Program, konuyu
+"elle yazın" alanına ya da doğrudan **🤖 Otonom Asistan Girdisi**'ne serbest metinle
+anlatılarak üretilir - örn:
+
+> "4 farklı gün, her gün 2'şer ders, yaşları 1-4. sınıf arası karma bir grup, eğlenceli ve
+> etkinlik tabanlı olsun, boş zaman kalmasın, ilk derste tanışmaya yer verilsin."
+
+- **AG-1**, cümledeki gün × ders sayısını (burada 4 × 2 = 8) tanır ve TAM olarak o sayıda
+  40 dakikalık blok üretir (normal ünitelerdeki 3-6 blok sınırı bu modda geçerli değildir);
+  her günü ayrı bir temaya (Gün 1: Tanışma + Renkler, Gün 2: Hayvanlar, ... gibi) ayırır.
+- **AG-2**, dilbilgisi terimi kullanmaz; ders tamamen şarkı/TPR/oyun/sanat etkinliğiyle,
+  bir **sunum (slayt) akışı** üzerinden ilerler (`teacher_script` içinde "🖼️ Slayt X: ..."
+  şeklinde referanslarla) ve 40 dakikanın tamamı doludur (boş zaman bırakılmaz). Gerekirse
+  ilgili adımda "📝 Worksheet dağıtılsın: ..." notu bırakır - öğretmen bu notu görüp
+  aşağıdaki **Worksheet Üret** ile o kağıdı üretip yazdırabilir. **1 numaralı blok**
+  (programın ilk dersi) MUTLAKA bir tanışma/ice-breaker etkinliğiyle açılır.
+- **AG-3**, bu moda özel kriterlerle denetler: LGS/sınav formatı OLMAMALI, 40 dakikanın
+  tamamı dolu olmalı, 1. blokta tanışma etkinliği eksikse REDDEDİLİR.
+- Ders kartında "Production (LGS)" adımı bu modda otomatik olarak "🎨 Ana Etkinlik" olarak
+  yeniden etiketlenir (bkz. `ui/lessonCard.js`) - alan adı kod içinde aynı kalır
+  (`production_lgs`), yalnızca görünüm/etiket değişir.
+- Tekli Ders (Studio'nun tek-blok modu) bu seçeneği SUNMAZ, çünkü o mod hâlâ sabit,
+  ortaokul/LGS odaklı tek bir sistem promptu kullanır (`generateLessonPlan`) - çok-günlü/
+  yaş-karma bir program için tasarlanmamıştır. Yaz okulu programları için her zaman
+  **Otonom Ünite Modu** kullanılmalıdır.
 
 **🤖 Tek Cümle ile Otonom Girdi:** "Otonom Asistan Girdisi" kutusuna örneğin *"Yarın 8-A ile
 Friendship 3. derse giriyoruz, geçen ders okumada zorlandılar"* yazmak yeterlidir - AG-1 bu
@@ -227,7 +259,7 @@ hatalarında ayrı bir "geçici sorun" mesajı gösterilir - tüm mesajlar toast
 
 ### 🧪 Materyal Alt-Üreticileri (sub-agents)
 
-Üretilen ders kartının altındaki 3 buton, aynı `agentEngine.js` çağrı katmanını kullanarak
+Üretilen ders kartının altındaki 4 buton, aynı `agentEngine.js` çağrı katmanını kullanarak
 plana özel (hedef kelimeler, dilbilgisi noktası, kazanımlar) ek materyaller üretir; her biri
 kendi modalinde önizlenip `materials` tablosuna kaydedilebilir veya `.json` olarak indirilebilir:
 
@@ -236,10 +268,20 @@ kendi modalinde önizlenip `materials` tablosuna kaydedilebilir veya `.json` ola
 | 🎮 HTML5 Oyun Kodu Üret | Çarkıfelek / eşleştirme / kelime avı - tek dosyalık, çalışan HTML/JS | `GAME` |
 | 🎧 Listening Metni Üret | Senaryo + 30-45 sn öğretmen okuma pasajı + 3 anlama sorusu | `LISTENING` |
 | 📺 Görsel & Materyal Önerisi | Google Görseller arama sorguları + tahta etkinliği önerileri | `SLIDE` |
+| 📝 Worksheet Üret | Bastırılabilir, 1-3 bölümlü çalışma kağıdı (öğrenci yönergesi + maddeler) + öğretmen için cevap anahtarı | `WORKSHEET` |
 
 Materyal, ders henüz Supabase'e kaydedilmemişse `lesson_id: null` ile kaydedilir (bağlantısız);
 ders kaydedildikten sonra üretilen materyaller otomatik olarak o dersin `id`'sine bağlanır.
 Hub ekranındaki her satırda bir "Sil" butonu bulunur (onay penceresiyle, geri alınamaz).
+
+**📝 Worksheet Üret:** Ders planına özel (hedef kelimeler/kazanımlar) bir çalışma kağıdı
+üretir; önizleme modalında "🖨️ Yazdır" butonu, sayfanın kendi görünümünü bozmadan gizli bir
+`<iframe>` üzerinden tarayıcının yazdırma diyaloğunu açar (A4'e uygun sade bir düzen: isim/
+tarih satırı + bölümler + maddeler). Küçük yaş grupları (Playful Summer School modu) için
+dilbilgisi terimi kullanmadan, büyük/net maddelerle üretir; 5-8. sınıf derslerinde biraz daha
+yazı ağırlıklı olabilir. Otonom Ünite Modu'nda AG-2, gerektiğinde ilgili adımın
+`teacher_script`'inde "📝 Worksheet dağıtılsın: ..." notuyla bu üreticinin ne zaman
+kullanılacağını işaret eder.
 
 Ders planında hedef kelime listesi (`target_vocab`) boşsa (ör. AG-2 üretmediyse), "🎮 HTML5
 Oyun Kodu Üret" modalı üretime başlamadan önce bunu bir uyarı olarak gösterir - agent yine de

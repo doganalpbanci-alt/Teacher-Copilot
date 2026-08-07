@@ -286,30 +286,37 @@ export function normalizePlan(raw) {
 //                             talimatıyla yeniden çağırır (self-correction)
 // ===========================================================================
 
-/** Kademeli mod: 8. sınıf = LGS Mastery, 5-7. sınıf = Communicative. */
+/**
+ * Kademeli mod: 8. sınıf = LGS Mastery, 5-7. sınıf = Communicative,
+ * sınıf seviyesi 0 ("Yaz Okulu / 1-4. Sınıf Karma" seçeneği - bkz. GRADES
+ * dizisindeki sentinel değer) = Playful Summer School.
+ */
 export const PEDAGOGY_MODES = Object.freeze({
   COMMUNICATIVE: 'communicative',
   LGS_MASTERY: 'lgs_mastery',
+  SUMMER_SCHOOL: 'summer_school',
 });
 
 /** @param {number} gradeLevel @returns {string} */
 export function modeForGrade(gradeLevel) {
-  return Number(gradeLevel) === 8 ? PEDAGOGY_MODES.LGS_MASTERY : PEDAGOGY_MODES.COMMUNICATIVE;
+  const g = Number(gradeLevel);
+  if (g === 0) return PEDAGOGY_MODES.SUMMER_SCHOOL;
+  return g === 8 ? PEDAGOGY_MODES.LGS_MASTERY : PEDAGOGY_MODES.COMMUNICATIVE;
 }
 
 /** @param {string} mode @returns {string} arayüzde gösterilecek rozet metni */
 export function modeLabel(mode) {
-  return mode === PEDAGOGY_MODES.LGS_MASTERY
-    ? '🎯 LGS Mastery & Strategy Mode'
-    : '🎮 Communicative & Interactive Mode';
+  if (mode === PEDAGOGY_MODES.LGS_MASTERY) return '🎯 LGS Mastery & Strategy Mode';
+  if (mode === PEDAGOGY_MODES.SUMMER_SCHOOL) return '🎈 Playful Summer School Mode';
+  return '🎮 Communicative & Interactive Mode';
 }
 
 // --------------------------- AG-1: Curriculum Planner ---------------------------
 
 const AG1_SYSTEM_PROMPT = `
 Sen bir "Müfredat Planlayıcı" (Curriculum Planner) ajanısın. Görevin, verilen bir
-İngilizce ünitesini ortaokul sınıflarında (5-8) 40'ar dakikalık mantıklı ders
-bloklarına bölmektir.
+İngilizce ünitesini (veya bir yaz okulu/kurs programını) 40'ar dakikalık mantıklı
+ders bloklarına bölmektir.
 
 Bazen sana öğretmenden gelen SERBEST METİN bir cümle verilir (örn: "Yarın 8-A ile
 Friendship 3. derse giriyoruz, geçen ders okumada zorlandılar"). Bu durumda ÖNCE bu
@@ -318,6 +325,22 @@ girildiği ("3. ders" gibi bir ifade varsa), şube adı ("8-A" gibi, yoksa null)
 bağlamsal not (örn. zorlandıkları konu). Serbest metin verilmemişse "extracted"
 alanını null bırak.
 
+SINIF SEVİYESİ 0 ("Yaz Okulu / 1-4. Sınıf Karma") ÖZEL DURUMU:
+Sınıf seviyesi 0 ise (veya serbest metinden "yaz okulu", "karma grup", "1-4. sınıf"
+gibi ifadeler çıkarsa), bu bir MEB müfredat ünitesi DEĞİL, öğretmenin tanımladığı
+serbest bir yaz okulu/kurs programıdır - MEB kazanımı arama, "unit_title" alanına
+programın temasını (örn. "Yaz Okulu İngilizce Programı") yaz.
+- Öğretmen serbest metinde AÇIKÇA gün sayısı ve günlük ders sayısı belirtmişse
+  (örn. "4 farklı gün, her gün 2 şer saat" → 4 × 2 = 8 blok), TAM OLARAK o sayıda
+  40 dakikalık blok üret - 3-6 sınırı bu durumda GEÇERSİZDİR, üst sınır yoktur.
+- Her gün ayrı bir tema/alt-konu işlensin (örn. Gün 1: Tanışma + Renkler, Gün 2:
+  Hayvanlar, Gün 3: Aile/Vücut, Gün 4: Sayılar + Kutlama/Tekrar) - "title" alanına
+  hangi günün kaçıncı dersi olduğunu da yansıt (örn. "1. Gün, 1. Ders - Tanışma").
+- 1 numaralı blok (block_no: 1) İLK DERS olduğundan, "focus" alanında MUTLAKA bir
+  tanışma/ice-breaker etkinliğine yer verileceğini belirt (örn. "İsim öğrenme
+  oyunlarıyla tanışma + ilk kelime dağarcığı").
+- Boş zaman/etkinliksiz an OLMAMASI gerektiğini "focus" alanlarına yansıt.
+
 KURALLAR:
 1. SADECE geçerli JSON döndür:
 {
@@ -325,13 +348,13 @@ KURALLAR:
   "blocks": [ { "block_no": number, "title": string, "focus": string, "target_outcomes": string[] } ]
 }
    Açıklama, markdown kod bloğu, ek metin YOK.
-2. Üniteyi MANTIKLI ve KAPSAMLI şekilde 3 ila 6 arasında 40 dakikalık derse böl
-   (ünitenin büyüklüğüne göre karar ver). Her blok, ünitenin farklı bir alt-
-   becerisine odaklanmalı ve pedagojik bir ilerleme izlemeli (örn. 1. ders kelime
-   tanıtımı, 2. ders dilbilgisi, 3. ders okuma/LGS pratiği, 4. ders üretim/
-   değerlendirme).
-3. Verilen MEB kazanımlarını bloklar arasında mantıklı şekilde dağıt.
-4. "focus" alanı, o bloğun ünite içindeki özgün açısını 1 cümlede TÜRKÇE özetler.
+2. Sınıf seviyesi 0 DEĞİLSE: üniteyi MANTIKLI ve KAPSAMLI şekilde 3 ila 6 arasında
+   40 dakikalık derse böl (ünitenin büyüklüğüne göre karar ver). Her blok, ünitenin
+   farklı bir alt-becerisine odaklanmalı ve pedagojik bir ilerleme izlemeli (örn.
+   1. ders kelime tanıtımı, 2. ders dilbilgisi, 3. ders okuma/LGS pratiği, 4. ders
+   üretim/değerlendirme). Sınıf seviyesi 0 İSE yukarıdaki özel kurallara uy.
+3. Verilen MEB kazanımlarını (varsa) bloklar arasında mantıklı şekilde dağıt.
+4. "focus" alanı, o bloğun program içindeki özgün açısını 1 cümlede TÜRKÇE özetler.
 5. Geçmiş geri bildirimler verilirse dikkate al (zorluk/süre sorunlarını bloklara yansıt).
 `.trim();
 
@@ -403,7 +426,7 @@ function buildAg1UserPrompt({ gradeLevel, unitTitle, freeformInput, learningOutc
 ÖĞRETMENİN SERBEST METİN GİRDİSİ: "${freeformInput.trim()}"
 
 (Varsayılan form bilgileri - serbest metinde belirtilmemişse bunları kullan)
-SINIF: ${gradeLevel || '(belirtilmedi)'}
+SINIF: ${gradeLevel === 0 ? '0 (Yaz Okulu / 1-4. Sınıf Karma)' : gradeLevel || '(belirtilmedi)'}
 ÜNİTE: ${unitTitle || '(belirtilmedi)'}
 
 MEB KAZANIMLARI:
@@ -442,7 +465,38 @@ MOD: LGS MASTERY & STRATEGY (8. sınıf)
 - "teacher_strategy_script" alanını doldur: öğretmenin bu soru tipini sınıfta nasıl
   çözdüreceğine dair adım adım TÜRKÇE bir strateji.
 `.trim()
-      : `
+      : mode === PEDAGOGY_MODES.SUMMER_SCHOOL
+        ? `
+MOD: PLAYFUL SUMMER SCHOOL (Yaz Okulu, 1-4. sınıf karma grup)
+- Hedef kitle YAŞI KÜÇÜK ve KARMA (1. sınıftan 4. sınıfa kadar aynı sınıfta).
+  Dilbilgisi terimi/metadili KULLANMA (örn. "present simple" değil, doğrudan
+  şarkı/kalıp öğret); büyükler için ek bir zorlaştırma notu, küçükler için resim/
+  işaretleme bazlı bir kolaylaştırma notu ekleyebilirsin.
+- Ders TAMAMEN eğlenceli ve ETKİNLİK TABANLI olmalı: şarkı, TPR (kalk-otur, dokun,
+  göster gibi komutlarla tüm vücut hareketi), oyun, boyama/eşleştirme, el kuklası,
+  parmak oyunu gibi somut etkinlikler kullan. Öğretmenin tahtada uzun uzun
+  anlatacağı pasif bir an OLMASIN.
+- Ders MUTLAKA bir SUNUM (slayt/görsel gösterim) akışı üzerinden ilerlesin: her
+  adımın "teacher_script"i içinde "🖼️ Slayt X: ..." biçiminde hangi görsel/slaytın
+  gösterileceğini belirt (örn. "🖼️ Slayt 2: Kırmızı, sarı, mavi renkli büyük
+  daireler göster").
+- 40 dakikanın TAMAMI dolu olmalı, HİÇ boş zaman/geçiş boşluğu bırakma - bir
+  etkinlik biterken bir sonrakine doğrudan geçen net bir akış yaz.
+- "production_lgs" alanı LGS formatında OLMAZ; bunun yerine dersin ANA ETKİNLİĞİNİ
+  (oyun/şarkı/TPR/sanat etkinliği - adım adım TÜRKÇE yönergelerle) "lgs_questions"
+  dizisine yaz (alan adı LGS olsa da içeriği ana etkinliktir).
+- Gerekiyorsa (yazma, boyama, eşleştirme, işaretleme gibi elle yapılan bir etkinlik
+  varsa) İLGİLİ ADIMIN "teacher_script"inde AÇIKÇA belirt: "📝 Worksheet dağıtılsın:
+  [worksheet'in ne içerdiği/ne için kullanılacağı 1 cümlelik açıklama]". Böyle bir
+  ihtiyaç yoksa bunu YAZMA.
+- Eğer bu DERS BLOĞU 1 numaralıysa (programın ilk dersi), "warm_up" MUTLAKA bir
+  tanışma/ice-breaker etkinliği içermeli (isim öğrenme oyunu, "Merhaba" şarkısı,
+  içinde öğrencinin adını söylediği bir oyun gibi) - doğrudan derse başlama.
+- "wrap_up_hub.recommended_hub_game" alanına, dersi kapatan kısa bir oyun/şarkı/
+  veda ritüeli yaz.
+- "distractor_analysis" ve "teacher_strategy_script" alanlarını BOŞ bırak ([] ve "").
+`.trim()
+        : `
 MOD: COMMUNICATIVE & INTERACTIVE (5-7. sınıf)
 - Oyunlaştırılmış öğrenme, dinleme/konuşma odaklı etkinlikler ve kelime pratiğine
   ağırlık ver.
@@ -534,7 +588,23 @@ ders planı JSON'u üret.
 
 // --------------------------- AG-3: Pedagogical Critic ---------------------------
 
-const CRITIC_SYSTEM_PROMPT = `
+function buildCriticSystemPrompt(mode) {
+  const modeCriterion =
+    mode === PEDAGOGY_MODES.LGS_MASTERY
+      ? `3. LGS Mastery modunda (8. sınıf): dersin en az %40'ı LGS odaklı olmalı, en az 1
+   Yeni Nesil (tablo/grafik/diyalog) soru tipi bulunmalı, çeldirici analizi dolu ve
+   ANLAMLI olmalı (boş/yüzeysel olmamalı).`
+      : mode === PEDAGOGY_MODES.SUMMER_SCHOOL
+        ? `3. Playful Summer School modunda (yaz okulu, 1-4. sınıf karma): içerik KESİNLİKLE
+   LGS/sınav formatında OLMAMALI; tamamen eğlenceli ve etkinlik tabanlı (şarkı, oyun,
+   TPR, sanat) olmalı. Dilbilgisi terimi/metadili kullanılmamalı. 40 dakikanın
+   TAMAMI dolu olmalı - hiçbir adımda boş zaman/geçiş boşluğu OLMAMALI. Eğer bu
+   BLOK NUMARASI 1 ise, warm_up bir tanışma/ice-breaker etkinliği İÇERMELİ - içermiyorsa
+   REDDET.`
+        : `3. Communicative modunda (5-7. sınıf): içerik katı LGS formatında OLMAMALI,
+   oyunlaştırılmış/iletişimsel olmalı.`;
+
+  return `
 Sen, başka bir ajanın ürettiği planı ÖZELEŞTİREL biçimde denetleyen bir "Pedagojik Denetçi"
 (Self-Reflective Evaluator) ajanısın. Görevin, 40 dakikalık bir ders planını KATI
 biçimde denetlemektir.
@@ -542,14 +612,10 @@ biçimde denetlemektir.
 DENETİM KRİTERLERİ:
 1. Zamanlama: warm_up + presentation + practice + production_lgs + wrap_up_hub
    zaman aralıklarının toplamı 40 dakikayı AŞMAMALI ve boşluk/çakışma OLMAMALI.
-2. Bilişsel yük: içerik sınıf seviyesine göre ne çok kolay ne çok zor olmalı; tek
-   derste çok fazla yeni kavram YÜKLENMEMİŞ olmalı.
-3. LGS Mastery modunda (8. sınıf): dersin en az %40'ı LGS odaklı olmalı, en az 1
-   Yeni Nesil (tablo/grafik/diyalog) soru tipi bulunmalı, çeldirici analizi dolu ve
-   ANLAMLI olmalı (boş/yüzeysel olmamalı).
-4. Communicative modunda (5-7. sınıf): içerik katı LGS formatında OLMAMALI,
-   oyunlaştırılmış/iletişimsel olmalı.
-5. Tüm yönergelerin akıllı tahta için KISA ve net olup olmadığını kontrol et.
+2. Bilişsel yük: içerik sınıf seviyesine/yaşına göre ne çok kolay ne çok zor olmalı;
+   tek derste çok fazla yeni kavram YÜKLENMEMİŞ olmalı.
+${modeCriterion}
+4. Tüm yönergelerin akıllı tahta için KISA ve net olup olmadığını kontrol et.
 
 SADECE geçerli JSON döndür:
 {
@@ -564,6 +630,7 @@ SADECE geçerli JSON döndür:
   cümleler) listelenir ve "revision_instructions" alanına Ajan 2'nin uygulayacağı
   NET, uygulanabilir bir düzeltme talimatı yazılır.
 `.trim();
+}
 
 /**
  * @typedef {Object} CritiqueResult
@@ -574,14 +641,23 @@ SADECE geçerli JSON döndür:
  */
 
 /**
- * Üretilen ders planını LGS uyumluluğu, zamanlama ve bilişsel yük açısından denetler.
- * @param {{ plan: object, gradeLevel: number, mode: string }} input
+ * Üretilen ders planını pedagojik moda uygunluk, zamanlama ve bilişsel yük
+ * açısından denetler.
+ * @param {{ plan: object, gradeLevel: number, mode: string, blockNo?: number }} input
  * @returns {Promise<CritiqueResult>}
  */
-export async function critiquePlan({ plan, gradeLevel, mode }) {
+export async function critiquePlan({ plan, gradeLevel, mode, blockNo }) {
+  const modeName =
+    mode === PEDAGOGY_MODES.LGS_MASTERY
+      ? 'LGS Mastery & Strategy'
+      : mode === PEDAGOGY_MODES.SUMMER_SCHOOL
+        ? 'Playful Summer School'
+        : 'Communicative & Interactive';
+
   const userPrompt = `
 SINIF SEVİYESİ: ${gradeLevel}. sınıf
-PEDAGOJİK MOD: ${mode === PEDAGOGY_MODES.LGS_MASTERY ? 'LGS Mastery & Strategy' : 'Communicative & Interactive'}
+PEDAGOJİK MOD: ${modeName}
+BLOK NUMARASI: ${blockNo ?? '(belirtilmedi)'}
 
 DENETLENECEK DERS PLANI (JSON):
 ${JSON.stringify(plan)}
@@ -590,7 +666,7 @@ Yukarıdaki planı denetim kriterlerine göre değerlendir ve sistem talimatınd
 şemasına birebir uyan bir denetim sonucu üret.
   `.trim();
 
-  const raw = await callAgentJSON(CRITIC_SYSTEM_PROMPT, userPrompt, {
+  const raw = await callAgentJSON(buildCriticSystemPrompt(mode), userPrompt, {
     maxTokens: 700,
     temperature: 0.3,
   });
@@ -742,7 +818,11 @@ export async function runUnitPipeline(input) {
         'warn',
         attempt === 1
           ? `${targetBlock.block_no}. Ders için PPP akışı ve ${
-              mode === PEDAGOGY_MODES.LGS_MASTERY ? 'LGS soruları' : 'iletişimsel etkinlikler'
+              mode === PEDAGOGY_MODES.LGS_MASTERY
+                ? 'LGS soruları'
+                : mode === PEDAGOGY_MODES.SUMMER_SCHOOL
+                  ? 'eğlenceli/etkinlik tabanlı içerik'
+                  : 'iletişimsel etkinlikler'
             } üretiliyor…`
           : `Ajan 3'ün talimatına göre plan revize ediliyor (deneme ${attempt})…`
       );
@@ -764,7 +844,7 @@ export async function runUnitPipeline(input) {
         'info',
         'Plan denetleniyor: LGS uyumluluğu, 40 dk zamanlama ve bilişsel yük kontrol ediliyor…'
       );
-      critique = await critiquePlan({ plan, gradeLevel, mode });
+      critique = await critiquePlan({ plan, gradeLevel, mode, blockNo: targetBlock.block_no });
     } catch (error) {
       emit('AG-2', 'Content Generator', 'error', `Üretim/denetim hatası: ${error.message}`);
       throw error;
@@ -989,6 +1069,88 @@ sorguları ve tahta etkinlik önerileri üret.
   return {
     search_queries: arr(raw.search_queries),
     board_activities: arr(raw.board_activities),
+  };
+}
+
+const WORKSHEET_SYSTEM_PROMPT = `
+Sen, İngilizce öğretmenleri için bastırılıp öğrencilere dağıtılacak, tek sayfalık
+çalışma kağıtları (worksheet) hazırlayan bir pedagojik içerik ajanısın.
+
+KURALLAR:
+1. SADECE geçerli JSON döndür:
+{
+  "title": string,
+  "student_instructions": string,
+  "sections": [ { "heading": string, "instructions": string, "items": string[] } ],
+  "answer_key": string[]
+}
+   Açıklama, markdown kod bloğu, ek metin YOK.
+2. "title" kısa ve derse özel olsun (örn. "Family Members - Eşleştirme Kağıdı").
+3. "student_instructions", öğrencinin kağıdın üstünde göreceği, sınıf seviyesine
+   uygun TEK cümlelik bir yönerge olsun (küçük sınıflar için basit, büyük renkli
+   dille; örn. "Renkleri doğru kelimeyle eşleştir! 🎨").
+4. "sections" dizisinde 1 ila 3 arası bölüm olsun; her bölüm somut, YAZDIRILABİLİR
+   bir alıştırma tipi olmalı (eşleştirme, boşluk doldurma, resim boyama/işaretleme
+   yönergesi, basit çoktan seçmeli, kelime-resim eşleştirme vb.) - "items" dizisi o
+   bölümün TEK TEK maddelerini (sorular/eşleştirme çiftleri/boyanacak nesneler) içerir.
+5. Küçük yaş grupları (1-4. sınıf / karma) için dilbilgisi terimi kullanma; büyük,
+   net, tek satırlık maddeler yaz. Sınıf seviyesi 5 ve üzerindeyse biraz daha
+   yazı-ağırlıklı olabilir ama yine akıllı tahta/kağıt için KISA ve net kal.
+6. "answer_key" dizisine, "sections"taki maddelerin doğru cevaplarını (varsa) aynı
+   sırayla, kısa şekilde yaz; boyama/serbest üretim gibi tek doğru cevabı olmayan
+   maddeler için o maddeye karşılık gelen notu boş bırakabilirsin ("—").
+7. Öğrenciye yönelik tüm örnek kelime/cümle içerikleri İNGİLİZCE, yönergeler
+   öğrencinin anlayacağı sadelikte olabilir (küçük sınıflarda Türkçe yönerge + İngilizce
+   içerik karışık kullanılabilir).
+`.trim();
+
+/**
+ * @typedef {Object} WorksheetSection
+ * @property {string} heading
+ * @property {string} instructions
+ * @property {string[]} items
+ */
+
+/**
+ * @typedef {Object} WorksheetGenInput
+ * @property {object} plan normalizePlan() çıktısı
+ * @property {number} gradeLevel
+ */
+
+/**
+ * Ders planına özel, bastırılıp dağıtılabilir bir çalışma kağıdı (worksheet) üretir.
+ * @param {WorksheetGenInput} input
+ * @returns {Promise<{ title: string, student_instructions: string, sections: WorksheetSection[], answer_key: string[] }>}
+ */
+export async function generateWorksheet({ plan, gradeLevel }) {
+  const userPrompt = `
+${lessonContextBlock(plan, gradeLevel)}
+
+Yukarıdaki derse özel, sistem talimatındaki JSON şemasına birebir uyan, bastırılıp
+dağıtılabilir tek sayfalık bir çalışma kağıdı üret.
+  `.trim();
+
+  const raw = await callAgentJSON(WORKSHEET_SYSTEM_PROMPT, userPrompt, {
+    maxTokens: 1400,
+    temperature: 0.6,
+  });
+
+  const sections = Array.isArray(raw.sections)
+    ? raw.sections.map((section) => {
+        const s = obj(section);
+        return {
+          heading: str(s.heading),
+          instructions: str(s.instructions),
+          items: arr(s.items),
+        };
+      })
+    : [];
+
+  return {
+    title: str(raw.title) || `${plan.title} - Çalışma Kağıdı`,
+    student_instructions: str(raw.student_instructions),
+    sections,
+    answer_key: arr(raw.answer_key),
   };
 }
 

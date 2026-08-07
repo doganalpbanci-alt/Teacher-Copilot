@@ -24,11 +24,24 @@ import {
   openGameGeneratorModal,
   openListeningGeneratorModal,
   openVisualGeneratorModal,
+  openWorksheetGeneratorModal,
 } from './materialGeneratorModal.js';
 import * as curriculum from '../services/curriculumService.js';
 import * as lessons from '../services/lessonService.js';
 
-const GRADES = [5, 6, 7, 8];
+/**
+ * 0, gerçek bir MEB sınıf seviyesi değil; "Yaz Okulu / 1-4. Sınıf Karma Grup"
+ * için kullanılan bir sentinel değerdir (bkz. agentEngine.js#modeForGrade).
+ * Bu seçildiğinde müfredat tablosu boş kalır - öğretmen "elle yazın" veya
+ * 🤖 Otonom Asistan Girdisi ile serbest bir program teması girer.
+ */
+const GRADE_OPTIONS = [
+  { value: 0, label: '🎈 Yaz Okulu (1-4. Sınıf Karma)' },
+  { value: 5, label: '5. sınıf' },
+  { value: 6, label: '6. sınıf' },
+  { value: 7, label: '7. sınıf' },
+  { value: 8, label: '8. sınıf' },
+];
 
 /**
  * Paneli verilen konteynerin içine render eder ve tüm davranışı bağlar.
@@ -75,6 +88,7 @@ export function mountAutonomousUnitPanel(root) {
     const mode = modeForGrade(Number(gradeSelect.value));
     modeBadge.textContent = modeLabel(mode);
     modeBadge.className = `pill ${mode === 'lgs_mastery' ? 'pill--primary' : 'pill--accent'}`;
+    qs('#auto-summer-hint', root).hidden = mode !== 'summer_school';
   }
 
   async function loadUnits() {
@@ -244,6 +258,7 @@ export function mountAutonomousUnitPanel(root) {
       gradeLevel,
       unitTitle: `${unitTitle} · ${targetBlockNo}. Ders`,
       duration: 40,
+      mode,
     });
 
     resultContainer.querySelectorAll('[data-block-no]').forEach((button) =>
@@ -313,6 +328,9 @@ export function mountAutonomousUnitPanel(root) {
       openListeningGeneratorModal(plan, meta, getLessonId)
     );
     qs('#btn-gen-visual', cardEl).addEventListener('click', () => openVisualGeneratorModal(plan, meta, getLessonId));
+    qs('#btn-gen-worksheet', cardEl).addEventListener('click', () =>
+      openWorksheetGeneratorModal(plan, meta, getLessonId)
+    );
   }
 }
 
@@ -332,13 +350,21 @@ function template() {
             <div class="field">
               <label class="field__label" for="auto-grade">Sınıf seviyesi</label>
               <select class="select" id="auto-grade">
-                ${GRADES.map((g) => `<option value="${g}" ${g === 7 ? 'selected' : ''}>${g}. sınıf</option>`).join('')}
+                ${GRADE_OPTIONS.map((o) => `<option value="${o.value}" ${o.value === 7 ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
               </select>
             </div>
             <div class="field">
               <label class="field__label">Pedagojik Mod</label>
               <span class="pill pill--accent" id="auto-mode-badge">—</span>
             </div>
+          </div>
+
+          <div class="alert" id="auto-summer-hint" hidden>
+            <span class="alert__icon">🎈</span>
+            <span>Yaz Okulu modunda MEB müfredatı YOKTUR - aşağıya konuyu elle yazın veya doğrudan
+            🤖 Otonom Asistan Girdisi'ne programı anlatın (örn. <em>"4 farklı gün, her gün 2'şer ders,
+            yaşları 1-4. sınıf arası karma bir grup, eğlenceli ve etkinlik tabanlı olsun, ilk derste
+            tanışmaya yer verilsin"</em>) - agent gün/ders sayısını cümleden otomatik çıkarır.</span>
           </div>
 
           <div class="field">

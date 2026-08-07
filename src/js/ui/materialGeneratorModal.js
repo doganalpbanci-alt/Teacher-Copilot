@@ -18,6 +18,7 @@ import {
   generateGameCode,
   generateListeningMaterial,
   generateVisualSuggestions,
+  generateWorksheet,
   GAME_TYPE_LABELS,
 } from '../agentEngine.js';
 import { createMaterial } from '../services/materialService.js';
@@ -281,6 +282,141 @@ export function openVisualGeneratorModal(plan, meta, getLessonId) {
       downloadJSON(suggestions, `gorsel-oneri-${slugify(plan.title)}.json`)
     );
   }
+}
+
+// ===========================================================================
+// 📝 Worksheet Üret
+// ===========================================================================
+
+/**
+ * @param {object} plan
+ * @param {{ gradeLevel: number, unitTitle: string, duration: number }} meta
+ * @param {() => string|null} getLessonId
+ */
+export function openWorksheetGeneratorModal(plan, meta, getLessonId) {
+  const { body, isStale } = openModal('📝 Worksheet Üret');
+  runGeneration();
+
+  async function runGeneration() {
+    body.innerHTML = loadingHTML('Çalışma kağıdı üretiliyor…');
+    try {
+      const worksheet = await generateWorksheet({ plan, gradeLevel: meta.gradeLevel });
+      if (isStale()) return;
+      renderResult(worksheet);
+    } catch (error) {
+      if (isStale()) return;
+      console.error(error);
+      body.innerHTML = errorHTML(error.message);
+      qs('#material-gen-retry', body).addEventListener('click', runGeneration);
+    }
+  }
+
+  function renderResult(worksheet) {
+    body.innerHTML = `
+      <div class="stack">
+        <div class="worksheet-preview">
+          <h3 class="worksheet-preview__title">${esc(worksheet.title)}</h3>
+          ${
+            worksheet.student_instructions
+              ? `<p class="worksheet-preview__hint">${esc(worksheet.student_instructions)}</p>`
+              : ''
+          }
+          ${worksheet.sections
+            .map(
+              (section) => `
+            <div class="worksheet-preview__section">
+              <h4>${esc(section.heading)}</h4>
+              ${section.instructions ? `<p class="muted">${esc(section.instructions)}</p>` : ''}
+              <ol>${section.items.map((item) => `<li>${esc(item)}</li>`).join('')}</ol>
+            </div>`
+            )
+            .join('')}
+        </div>
+
+        ${
+          worksheet.answer_key.length
+            ? `<div class="field">
+                <span class="field__label">🔑 Cevap Anahtarı (öğretmen için)</span>
+                <ul class="timeline-step__list">
+                  ${worksheet.answer_key.map((answer) => `<li>${esc(answer)}</li>`).join('')}
+                </ul>
+              </div>`
+            : ''
+        }
+
+        <div class="form-actions">
+          <button class="btn" type="button" id="worksheet-gen-retry">🔁 Yeniden Üret</button>
+          <button class="btn" type="button" id="worksheet-gen-print">🖨️ Yazdır</button>
+          <button class="btn btn--primary" type="button" id="worksheet-gen-save">💾 Materyale Kaydet</button>
+          <button class="btn" type="button" id="worksheet-gen-export">⬇️ JSON Dışa Aktar</button>
+        </div>
+      </div>`;
+
+    qs('#worksheet-gen-retry', body).addEventListener('click', runGeneration);
+    qs('#worksheet-gen-print', body).addEventListener('click', () => printWorksheet(worksheet, meta));
+    qs('#worksheet-gen-save', body).addEventListener('click', (event) =>
+      handleSaveMaterial(event.target, 'WORKSHEET', worksheet, getLessonId)
+    );
+    qs('#worksheet-gen-export', body).addEventListener('click', () =>
+      downloadJSON(worksheet, `worksheet-${slugify(plan.title)}.json`)
+    );
+  }
+}
+
+/** Worksheet'i, ana sayfanın print stilini bozmadan, gizli bir iframe üzerinden yazdırır. */
+function printWorksheet(worksheet, meta) {
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+
+  iframe.srcdoc = worksheetPrintHTML(worksheet, meta);
+  iframe.addEventListener('load', () => {
+    iframe.contentWindow.focus();
+    iframe.contentWindow.print();
+    setTimeout(() => iframe.remove(), 1000);
+  });
+}
+
+function worksheetPrintHTML(worksheet, meta) {
+  const metaLine = [meta.gradeLevel ? `${esc(meta.gradeLevel)}. sınıf` : '', meta.unitTitle ? esc(meta.unitTitle) : '']
+    .filter(Boolean)
+    .join(' · ');
+
+  return `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>${esc(worksheet.title)}</title>
+<style>
+  body { font-family: 'Trebuchet MS', 'Segoe UI', sans-serif; color: #1f2933; padding: 28px; }
+  h1 { font-size: 21px; margin: 0 0 4px; }
+  .meta { color: #6b7280; font-size: 12px; margin-bottom: 18px; }
+  .name-line { font-size: 13px; margin-bottom: 20px; }
+  .name-line span { display: inline-block; min-width: 160px; border-bottom: 1px solid #9ca3af; margin: 0 18px 0 6px; }
+  .hint { font-size: 13px; margin-bottom: 16px; }
+  .section { margin-bottom: 22px; page-break-inside: avoid; }
+  .section h2 { font-size: 15px; border-bottom: 2px solid #1f2933; padding-bottom: 4px; margin-bottom: 8px; }
+  .section p { font-size: 12px; color: #4b5563; margin: 0 0 6px; }
+  .section ol { margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.9; }
+</style></head>
+<body>
+  <h1>${esc(worksheet.title)}</h1>
+  ${metaLine ? `<div class="meta">${metaLine}</div>` : ''}
+  <div class="name-line">İsim: <span></span> Tarih: <span></span></div>
+  ${worksheet.student_instructions ? `<p class="hint">${esc(worksheet.student_instructions)}</p>` : ''}
+  ${worksheet.sections
+    .map(
+      (section) => `
+    <div class="section">
+      <h2>${esc(section.heading)}</h2>
+      ${section.instructions ? `<p>${esc(section.instructions)}</p>` : ''}
+      <ol>${section.items.map((item) => `<li>${esc(item)}</li>`).join('')}</ol>
+    </div>`
+    )
+    .join('')}
+</body></html>`;
 }
 
 // ===========================================================================
