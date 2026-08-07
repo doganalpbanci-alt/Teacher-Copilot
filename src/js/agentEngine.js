@@ -489,9 +489,15 @@ MOD: PLAYFUL SUMMER SCHOOL (Yaz Okulu, 1-4. sınıf karma grup)
   varsa) İLGİLİ ADIMIN "teacher_script"inde AÇIKÇA belirt: "📝 Worksheet dağıtılsın:
   [worksheet'in ne içerdiği/ne için kullanılacağı 1 cümlelik açıklama]". Böyle bir
   ihtiyaç yoksa bunu YAZMA.
-- Eğer bu DERS BLOĞU 1 numaralıysa (programın ilk dersi), "warm_up" MUTLAKA bir
-  tanışma/ice-breaker etkinliği içermeli (isim öğrenme oyunu, "Merhaba" şarkısı,
-  içinde öğrencinin adını söylediği bir oyun gibi) - doğrudan derse başlama.
+- Eğer bu DERS BLOĞU TAM OLARAK 1 numaralıysa (programın İLK dersi), "warm_up"
+  MUTLAKA bir tanışma/ice-breaker etkinliği içermeli (isim öğrenme oyunu,
+  "Merhaba" şarkısı, içinde öğrencinin adını söylediği bir oyun gibi).
+  DERS BLOĞU 1 DEĞİLSE (2, 3, 4, ... numaralı derslerde), öğrenciler artık
+  birbirini TANIYOR - "warm_up"ta isim öğrenme oyunu / "Merhaba" şarkısı /
+  tanışma ritüeli TEKRAR KULLANILMAZ (bu SIK yapılan bir hatadır, kaçın).
+  Bunun yerine o BLOĞUN KENDİ temasına özgü, farklı ve enerjik bir açılış
+  etkinliği yaz (örn. hayvan sesi taklit oyunu, renk avı, hareket şarkısı,
+  basit bir tahmin oyunu - o dersin hedef kelimeleriyle ilgili olmalı).
 - "wrap_up_hub.recommended_hub_game" alanına, dersi kapatan kısa bir oyun/şarkı/
   veda ritüeli yaz.
 - "distractor_analysis" ve "teacher_strategy_script" alanlarını BOŞ bırak ([] ve "").
@@ -597,10 +603,20 @@ function buildCriticSystemPrompt(mode) {
       : mode === PEDAGOGY_MODES.SUMMER_SCHOOL
         ? `3. Playful Summer School modunda (yaz okulu, 1-4. sınıf karma): içerik KESİNLİKLE
    LGS/sınav formatında OLMAMALI; tamamen eğlenceli ve etkinlik tabanlı (şarkı, oyun,
-   TPR, sanat) olmalı. Dilbilgisi terimi/metadili kullanılmamalı. 40 dakikanın
-   TAMAMI dolu olmalı - hiçbir adımda boş zaman/geçiş boşluğu OLMAMALI. Eğer bu
-   BLOK NUMARASI 1 ise, warm_up bir tanışma/ice-breaker etkinliği İÇERMELİ - içermiyorsa
-   REDDET.`
+   TPR, sanat) olmalı. Dilbilgisi terimi/metadili kullanılmamalı - "grammar_point"
+   alanının BOŞ ("") olması bu modda NORMAL ve BEKLENEN bir durumdur, ASLA bir sorun
+   olarak belirtme. 40 dakikanın TAMAMI dolu olmalı - hiçbir adımda boş zaman/geçiş
+   boşluğu OLMAMALI.
+   BLOK NUMARASI KONTROLÜ (İKİ YÖNLÜ, dikkatle uygula):
+   - BLOK NUMARASI TAM OLARAK 1 ise: warm_up bir tanışma/ice-breaker etkinliği
+     İÇERMELİ (isim öğrenme oyunu, "Merhaba" şarkısı vb.) - içermiyorsa REDDET.
+   - BLOK NUMARASI 1 DEĞİLSE (2, 3, 4, ... ise): öğrenciler zaten tanışmıştır -
+     warm_up'ta isim öğrenme oyunu / "Merhaba" şarkısı / tanışma ritüeli TEKRAR
+     KULLANILMIŞSA bunu bir SORUN olarak belirt ve REDDET (bu, sık tekrarlanan bir
+     üretim hatasıdır); warm_up bunun yerine o dersin KENDİ temasına özgü farklı bir
+     açılış etkinliği içermelidir. BLOK NUMARASI 1 dışındaki bloklarda warm_up'ta
+     tanışma etkinliği EKSİK OLDUĞU İÇİN reddetme - bu blok numaralarında tanışma
+     zaten İSTENMEZ.`
         : `3. Communicative modunda (5-7. sınıf): içerik katı LGS formatında OLMAMALI,
    oyunlaştırılmış/iletişimsel olmalı.`;
 

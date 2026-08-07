@@ -200,13 +200,39 @@ export function mountAutonomousUnitPanel(root) {
     }
   }
 
-  /** Blok stepper + yeniden üret butonlarını aktif/pasif yapar (bir pipeline çalışırken tıklanmasın). */
+  /**
+   * Blok stepper + kart aksiyon butonlarını aktif/pasif yapar (bir pipeline
+   * çalışırken tıklanmasın). Yeni bir blok arka planda üretilirken ekranda
+   * hâlâ görünen ESKİ bloğun kopyala/dışa aktar/materyal üret butonları da
+   * devre dışı bırakılır - aksi halde kullanıcı üretim bitmeden bu butonlara
+   * basıp yanlış (eski) bloğun içeriğini kopyalayabilir/kaydedebilir/materyal
+   * üretebilir (renderResult() bitince zaten yeni kartla değiştirilecekler).
+   */
   function setStepperEnabled(enabled) {
     resultContainer.querySelectorAll('[data-block-no]').forEach((button) => {
       button.disabled = !enabled;
     });
     const regenerateBtn = qs('#auto-regenerate', resultContainer);
     if (regenerateBtn) regenerateBtn.disabled = !enabled;
+
+    [
+      '#btn-copy-plan',
+      '#btn-export-plan',
+      '#btn-gen-game',
+      '#btn-gen-listening',
+      '#btn-gen-visual',
+      '#btn-gen-worksheet',
+    ].forEach((selector) => {
+      const button = qs(selector, resultContainer);
+      if (button) button.disabled = !enabled;
+    });
+
+    // #btn-save-plan'ın "zaten kaydedildi" durumu kalıcı olmalı - is-saved
+    // class'ı varsa üretim bitince tekrar aktif hale getirilmez.
+    const saveBtn = qs('#btn-save-plan', resultContainer);
+    if (saveBtn && !saveBtn.classList.contains('is-saved')) {
+      saveBtn.disabled = !enabled;
+    }
   }
 
   function renderResult() {
@@ -282,6 +308,7 @@ export function mountAutonomousUnitPanel(root) {
     if (savedId) {
       saveBtn.textContent = '✅ Kaydedildi';
       saveBtn.disabled = true;
+      saveBtn.classList.add('is-saved');
     } else {
       saveBtn.addEventListener('click', async () => {
         saveBtn.disabled = true;
@@ -299,6 +326,7 @@ export function mountAutonomousUnitPanel(root) {
           });
           savedLessonIdByBlock.set(targetBlockNo, saved.id);
           saveBtn.textContent = '✅ Kaydedildi';
+          saveBtn.classList.add('is-saved');
           toast(`"${saved.title}" Supabase'e kaydedildi.`, 'success');
         } catch (error) {
           console.error(error);
