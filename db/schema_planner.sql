@@ -52,6 +52,7 @@ create table if not exists public.lesson_plans (
     title              text not null,
     grade_level        int,
     unit_title         text,
+    block_no           int,                           -- ünite içi ders bloğu no (Otonom Ünite Modu)
     duration           int  not null default 40,      -- dakika
     presentation_flow  jsonb default '{}'::jsonb,     -- PPP adımları
     listening_script   text,                          -- dinleme metni
@@ -61,12 +62,19 @@ create table if not exists public.lesson_plans (
     created_at         timestamptz not null default now()
 );
 
+-- Var olan kurulumlarda script'i yeniden çalıştırınca kolonu ekler (idempotent).
+alter table public.lesson_plans add column if not exists block_no int;
+
 comment on column public.lesson_plans.presentation_flow is
   'PPP akışı. Örn: {"presentation":[...], "practice":[...], "production":[...]}';
+comment on column public.lesson_plans.block_no is
+  'Otonom Ünite Modu''nda ünitenin kaçıncı 40 dk''lık ders bloğu olduğu. Tekli ders akışında NULL kalır. (grade_level, unit_title, block_no) üçlüsü, agent''ı tekrar çağırmadan önbellekten okumak için kullanılır.';
 
 create index if not exists idx_lesson_plans_grade   on public.lesson_plans (grade_level);
 create index if not exists idx_lesson_plans_created on public.lesson_plans (created_at desc);
 create index if not exists idx_lesson_plans_rating  on public.lesson_plans (rating);
+create index if not exists idx_lesson_plans_block_cache
+  on public.lesson_plans (grade_level, unit_title, block_no);
 
 -- ---------------------------------------------------------------------------
 -- 4) materials : Bir derse bağlı materyaller (oyun / çalışma kağıdı / slayt...)

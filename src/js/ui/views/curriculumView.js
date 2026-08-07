@@ -1,12 +1,17 @@
 /**
  * curriculumView.js - 📁 Müfredat & MEB Kitapları
  * ---------------------------------------------------------------------------
- * - MEB yıllık planını CSV/JSON olarak yükleme ve tabloya yazma
- * - MEB kitap PDF'ini yükleme (Storage) ve çıkarılan metni kaydetme
+ * - MEB yıllık planını CSV/JSON olarak (client-side, ücretsiz) veya PDF'ten
+ *   Yıllık Plan Ayrıştırıcı agent'ıyla (bkz. agentEngine.js) yükleme
+ * - MEB kitap PDF'inden tarayıcı içinde (pdf.js) metin ayıklama ve kaydetme
+ *   (dosyanın kendisi hiçbir yere yüklenmez - veritabanı şişmesini önler)
  */
 
 import { setHTML, qs, esc, toast, formatDate, bindDropzone } from '../dom.js';
-import { parseCsv, readFileAsText, mapCurriculumRow } from '../../utils/fileParser.js';
+import { parseCsv, readFileAsText, mapCurriculumRow, extractPdfText } from '../../utils/fileParser.js';
+import { parseCurriculumPlanText } from '../../agentEngine.js';
+import { hasApiKey } from '../../services/apiKeyStore.js';
+import { openApiSettingsModal } from '../apiSettingsModal.js';
 import * as curriculum from '../../services/curriculumService.js';
 import * as books from '../../services/bookService.js';
 
@@ -30,6 +35,12 @@ export async function render(root) {
 
   async function handlePlanFiles(files) {
     const file = files[0];
+
+    if (file.name.toLowerCase().endsWith('.pdf')) {
+      await handlePlanPdf(file);
+      return;
+    }
+
     try {
       const text = await readFileAsText(file);
       const rows = file.name.toLowerCase().endsWith('.json')
@@ -54,6 +65,54 @@ export async function render(root) {
     } catch (error) {
       console.error(error);
       toast(`Yükleme başarısız: ${error.message}`, 'error');
+    }
+  }
+
+  /**
+   * MEB yıllık planı PDF olarak yüklendiğinde: pdf.js ile metni ayıklar (dosya
+   * hiçbir yere kaydedilmez), ardından "Yıllık Plan Ayrıştırıcı" agent'ıyla
+   * ünite/hafta/kazanım satırlarına dönüştürüp doğrudan içe aktarır.
+   */
+  async function handlePlanPdf(file) {
+    const status = qs('#plan-pdf-status', root);
+    const gradeLevel = Number(qs('#plan-pdf-grade', root).value);
+
+    if (!hasApiKey()) {
+      toast('PDF\'ten yıllık plan ayrıştırmak için önce "⚙️ API Ayarları" ile OpenAI anahtarınızı girin.', 'error');
+      openApiSettingsModal();
+      return;
+    }
+
+    status.textContent = '⏳ PDF metni ayıklanıyor…';
+    try {
+      const rawText = await extractPdfText(file, ({ page, totalPages }) => {
+        status.textContent = `⏳ Sayfa ${page}/${totalPages} işleniyor…`;
+      });
+
+      if (!rawText) {
+        status.textContent = '';
+        toast('PDF içinden metin ayıklanamadı (taranmış görsel olabilir).', 'error');
+        return;
+      }
+
+      status.textContent = '🤖 Yıllık Plan Ayrıştırıcı çalışıyor (ünite/hafta/kazanımlara bölünüyor)…';
+      const rows = await parseCurriculumPlanText({ gradeLevel, rawText });
+
+      if (!rows.length) {
+        status.textContent = '';
+        toast('Agent metinden hiçbir ünite/hafta satırı çıkaramadı. Metin PDF içinde biçim bozukluğu olabilir.', 'error');
+        return;
+      }
+
+      await curriculum.importPlans(rows);
+      const unitCount = new Set(rows.map((row) => row.unit_title)).size;
+      status.textContent = `✅ "${file.name}" içinden ${rows.length} hafta / ${unitCount} ünite ayrıştırılıp içe aktarıldı.`;
+      toast(`${rows.length} plan kaydı PDF'ten ayrıştırılıp içe aktarıldı.`, 'success');
+      await refreshPlans();
+    } catch (error) {
+      console.error(error);
+      status.textContent = '';
+      toast(`Yıllık plan ayrıştırılamadı: ${error.message}`, 'error');
     }
   }
 
@@ -111,25 +170,33 @@ export async function render(root) {
   async function handlePdfFiles(files) {
     const file = files[0];
     const gradeLevel = Number(qs('#book-grade', root).value);
+    const textarea = qs('#book-text', root);
+    const status = qs('#pdf-extract-status', root);
 
     if (!gradeLevel) {
       toast('Önce sınıf seviyesi seçin.', 'error');
       return;
     }
 
+    status.textContent = '⏳ PDF metni ayıklanıyor…';
     try {
-      const pdfUrl = await books.uploadBookPdf(file, gradeLevel);
-      await books.createBook({ grade_level: gradeLevel, pdf_url: pdfUrl });
-      toast(
-        pdfUrl
-          ? 'PDF yüklendi ve kaydedildi.'
-          : 'Demo mod: dosya yüklenmedi, kayıt yerel olarak oluşturuldu.',
-        pdfUrl ? 'success' : 'info'
-      );
-      await refreshBooks();
+      const text = await extractPdfText(file, ({ page, totalPages }) => {
+        status.textContent = `⏳ Sayfa ${page}/${totalPages} işleniyor…`;
+      });
+
+      if (!text) {
+        status.textContent = '';
+        toast('PDF içinden metin ayıklanamadı (taranmış görsel olabilir).', 'error');
+        return;
+      }
+
+      textarea.value = text;
+      status.textContent = `✅ "${file.name}" içinden ${text.length.toLocaleString('tr-TR')} karakter ayıklandı. Gözden geçirip "Metni Kaydet" ile kaydedin.`;
+      toast('PDF metni ayıklandı. PDF dosyasının kendisi kaydedilmedi.', 'success');
     } catch (error) {
       console.error(error);
-      toast(`PDF yüklenemedi: ${error.message}`, 'error');
+      status.textContent = '';
+      toast(`PDF ayıklanamadı: ${error.message}`, 'error');
     }
   }
 
@@ -146,6 +213,7 @@ export async function render(root) {
     try {
       await books.createBook({ grade_level: gradeLevel, extracted_text: text });
       qs('#book-text', root).value = '';
+      qs('#pdf-extract-status', root).textContent = '';
       toast('Kitap metni kaydedildi.', 'success');
       await refreshBooks();
     } catch (error) {
@@ -217,16 +285,25 @@ function template() {
         <div class="card__head">
           <div>
             <h2 class="card__title">📄 MEB Yıllık Planı</h2>
-            <p class="card__desc">CSV veya JSON dosyasını yükleyin; ünite, hafta ve kazanımlar ayrıştırılır.</p>
+            <p class="card__desc">Temiz bir CSV/JSON'unuz varsa direkt yükleyin; elinizde yalnızca
+              MEB'in dağıttığı PDF varsa aşağıdan sınıfı seçip aynı alana PDF olarak bırakın -
+              Yıllık Plan Ayrıştırıcı agent'ı ünite/hafta/kazanımlara bölüp otomatik içe aktarır.</p>
           </div>
+        </div>
+
+        <div class="field">
+          <label class="field__label" for="plan-pdf-grade">PDF yüklerken sınıf seviyesi</label>
+          <select class="select" id="plan-pdf-grade">${gradeOptions(7)}</select>
+          <span class="field__hint">Yalnızca PDF yüklerken kullanılır; CSV/JSON'da sınıf her satırda kendisi belirtilir.</span>
         </div>
 
         <div class="dropzone" id="plan-dropzone">
           <span class="dropzone__icon">⬆️</span>
           <span class="dropzone__title">Dosyayı sürükleyin veya seçin</span>
-          <span class="dropzone__hint">.csv / .json · sütunlar: sinif, hafta, unite_no, unite_adi, kazanimlar</span>
-          <input type="file" accept=".csv,.json,text/csv,application/json" />
+          <span class="dropzone__hint">.csv / .json (ücretsiz, anında) · .pdf (agent ile ayrıştırılır, OpenAI anahtarı gerekir)</span>
+          <input type="file" accept=".csv,.json,text/csv,application/json,.pdf,application/pdf" />
         </div>
+        <p class="field__hint" id="plan-pdf-status"></p>
       </article>
 
       <!-- -------------------------- MEB kitap -------------------------- -->
@@ -234,7 +311,7 @@ function template() {
         <div class="card__head">
           <div>
             <h2 class="card__title">📕 MEB Ders Kitabı</h2>
-            <p class="card__desc">PDF'i depoya yükleyin veya çıkarılmış metni yapıştırın.</p>
+            <p class="card__desc">PDF yükleyin - metni tarayıcınızda ayıklanır, dosyanın kendisi hiçbir yere kaydedilmez.</p>
           </div>
         </div>
 
@@ -246,15 +323,16 @@ function template() {
 
           <div class="dropzone" id="pdf-dropzone">
             <span class="dropzone__icon">📎</span>
-            <span class="dropzone__title">PDF yükle</span>
-            <span class="dropzone__hint">Supabase Storage · bucket: meb-books</span>
+            <span class="dropzone__title">PDF yükle (metin ayıklanır, dosya saklanmaz)</span>
+            <span class="dropzone__hint">pdf.js ile tarayıcı içinde işlenir · veritabanına yalnızca metin yazılır</span>
             <input type="file" accept="application/pdf,.pdf" />
           </div>
+          <p class="field__hint" id="pdf-extract-status"></p>
 
           <div class="field">
-            <label class="field__label" for="book-text">Çıkarılan metin (opsiyonel)</label>
-            <textarea class="textarea" id="book-text" placeholder="Kitaptan çıkarılan düz metni buraya yapıştırın…"></textarea>
-            <span class="field__hint">Otomatik PDF metin çıkarma sonraki sürümde eklenecek.</span>
+            <label class="field__label" for="book-text">Ayıklanan / girilecek metin</label>
+            <textarea class="textarea" id="book-text" placeholder="PDF yükleyince metin otomatik burada belirir; isterseniz elle de yapıştırabilir/düzenleyebilirsiniz…"></textarea>
+            <span class="field__hint">Kaydetmeden önce metni gözden geçirin, gerekirse düzeltin.</span>
           </div>
 
           <div class="form-actions">

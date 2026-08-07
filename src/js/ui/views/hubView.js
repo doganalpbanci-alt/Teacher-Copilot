@@ -94,9 +94,24 @@ export async function render(root) {
             )}</div>
           </div>
           <span class="muted">${formatDate(material.created_at)}</span>
+          <button class="btn btn--sm btn--danger" type="button" data-delete-material="${esc(material.id)}">Sil</button>
         </div>`
         )
         .join('');
+
+      container.querySelectorAll('[data-delete-material]').forEach((button) =>
+        button.addEventListener('click', async () => {
+          if (!confirm('Bu materyal silinsin mi? Bu işlem geri alınamaz.')) return;
+          try {
+            await materials.deleteMaterial(button.dataset.deleteMaterial);
+            toast('Materyal silindi.');
+            await refresh();
+          } catch (error) {
+            console.error(error);
+            toast(`Silinemedi: ${error.message}`, 'error');
+          }
+        })
+      );
     } catch (error) {
       console.error(error);
       container.innerHTML = `<div class="empty">Yüklenemedi: ${esc(error.message)}</div>`;

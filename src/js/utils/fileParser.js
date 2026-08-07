@@ -1,8 +1,8 @@
 /**
  * fileParser.js
  * ---------------------------------------------------------------------------
- * MEB yıllık planı için CSV/JSON okuma yardımcıları.
- * (PDF metin çıkarma henüz uygulanmadı - bkz. extractPdfText.)
+ * MEB yıllık planı için CSV/JSON okuma yardımcıları ve MEB kitabı PDF'lerinden
+ * tarayıcı içinde (pdf.js ile) metin ayıklama.
  */
 
 /** @param {File} file @returns {Promise<string>} */
@@ -116,15 +116,33 @@ export function mapCurriculumRow(row) {
 }
 
 /**
- * MEB kitap PDF'inden metin çıkarma.
- * TODO: pdf.js entegrasyonu ile uygulanacak (bu sürümde iskelet).
+ * MEB kitap PDF'inden, dosyayı hiçbir yere yüklemeden/saklamadan, tarayıcı
+ * içinde (pdf.js) metin ayıklar. Veritabanına yalnızca çıkan düz metin
+ * yazılır - PDF'in kendisi bir yerde tutulmaz, böylece veritabanı boyutu
+ * kilobayt seviyesinde kalır.
  *
- * @param {File} _file
+ * @param {File} file
+ * @param {(progress: { page: number, totalPages: number }) => void} [onProgress]
  * @returns {Promise<string>}
  */
-export async function extractPdfText(_file) {
-  throw new Error(
-    'PDF metin çıkarma henüz uygulanmadı. PDF şu an yalnızca depolanır; ' +
-      'metin alanını manuel doldurabilirsiniz.'
-  );
+export async function extractPdfText(file, onProgress) {
+  const pdfjsLib = globalThis.pdfjsLib;
+  if (!pdfjsLib) {
+    throw new Error(
+      'PDF kütüphanesi (pdf.js) yüklenemedi. Sayfayı yenileyip tekrar deneyin.'
+    );
+  }
+
+  const buffer = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
+
+  const pages = [];
+  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum += 1) {
+    onProgress?.({ page: pageNum, totalPages: pdf.numPages });
+    const page = await pdf.getPage(pageNum);
+    const content = await page.getTextContent();
+    pages.push(content.items.map((item) => item.str).join(' '));
+  }
+
+  return pages.join('\n\n').trim();
 }

@@ -17,6 +17,7 @@ const TABLE = TABLES.LESSON_PLANS;
  * @property {string}  title
  * @property {number=} grade_level
  * @property {string=} unit_title
+ * @property {number=} block_no
  * @property {number}  duration
  * @property {object}  presentation_flow
  * @property {string=} listening_script
@@ -59,6 +60,64 @@ export async function listLessons(filters = {}) {
   return data ?? [];
 }
 
+/**
+ * Otonom Ünite Modu için önbellek okuması: (sınıf, ünite, blok no) üçlüsüne
+ * tam uyan en son kaydı döner - varsa, agent hiç çağrılmadan (0 maliyetle)
+ * kullanılır. Bkz. agentEngine.js#runUnitPipeline.
+ *
+ * @param {{ gradeLevel: number, unitTitle: string, blockNo: number }} query
+ * @returns {Promise<LessonPlan|null>}
+ */
+export async function findCachedBlock({ gradeLevel, unitTitle, blockNo }) {
+  if (!hasSupabase()) {
+    const matches = localStore.list(
+      TABLE,
+      (row) =>
+        row.grade_level === gradeLevel && row.unit_title === unitTitle && row.block_no === blockNo
+    );
+    return matches[0] ?? null;
+  }
+
+  const { data, error } = await supabase
+    .from(TABLE)
+    .select('*')
+    .eq('grade_level', gradeLevel)
+    .eq('unit_title', unitTitle)
+    .eq('block_no', blockNo)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) throw error;
+  return data ?? null;
+}
+
+/**
+ * Bir ünitenin şu ana kadar üretilmiş (önbelleğe düşmüş) tüm bloklarını döner.
+ * Otonom Ünite panelindeki blok listesinde "✅ üretildi" işaretlemesi için kullanılır.
+ *
+ * @param {{ gradeLevel: number, unitTitle: string }} query
+ * @returns {Promise<LessonPlan[]>}
+ */
+export async function listBlocksForUnit({ gradeLevel, unitTitle }) {
+  if (!hasSupabase()) {
+    return localStore
+      .list(TABLE, (row) => row.grade_level === gradeLevel && row.unit_title === unitTitle)
+      .filter((row) => row.block_no != null);
+  }
+
+  const { data, error } = await supabase
+    .from(TABLE)
+    .select('*')
+    .eq('grade_level', gradeLevel)
+    .eq('unit_title', unitTitle)
+    .not('block_no', 'is', null)
+    .order('block_no', { ascending: true });
+
+  if (error) throw error;
+  return data ?? [];
+}
+
 /** @param {string} id @returns {Promise<LessonPlan|null>} */
 export async function getLesson(id) {
   if (!hasSupabase()) return localStore.get(TABLE, id);
@@ -77,6 +136,7 @@ export async function createLesson(lesson) {
     title: lesson.title?.trim() || 'Adsız Ders',
     grade_level: toInt(lesson.grade_level),
     unit_title: lesson.unit_title?.trim() || null,
+    block_no: toInt(lesson.block_no),
     duration: toInt(lesson.duration) ?? config.app.defaultLessonDuration,
     presentation_flow: lesson.presentation_flow ?? {},
     listening_script: lesson.listening_script ?? null,

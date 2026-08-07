@@ -307,6 +307,10 @@
   color: var(--c-text-soft);
 }
 
+.alert[hidden] {
+  display: none;
+}
+
 .alert--warn {
   border-color: color-mix(in srgb, var(--c-warn) 45%, transparent);
   background: color-mix(in srgb, var(--c-warn) 10%, transparent);
@@ -402,6 +406,156 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+.modal--wide {
+  max-width: 760px;
+}
+
+.game-preview {
+  height: 480px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #fff;
+}
+
+.game-preview iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.passage-box {
+  margin: 0;
+  padding: var(--space-4);
+  border-left: 3px solid var(--c-primary);
+  background: var(--c-surface-2);
+  border-radius: var(--radius-sm);
+  font-style: italic;
+  line-height: 1.6;
+}
+
+.worksheet-preview {
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  background: #fff;
+  padding: var(--space-4);
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.worksheet-preview__title {
+  margin: 0 0 var(--space-2);
+  font-size: 1.05rem;
+}
+
+.worksheet-preview__hint {
+  margin: 0 0 var(--space-3);
+  color: var(--c-text-dim);
+  font-size: 0.9rem;
+}
+
+.worksheet-preview__section {
+  margin-bottom: var(--space-4);
+}
+
+.worksheet-preview__section h4 {
+  margin: 0 0 var(--space-1);
+  border-bottom: 1px solid var(--c-border);
+  padding-bottom: var(--space-1);
+  font-size: 0.95rem;
+}
+
+.worksheet-preview__section ol {
+  margin: var(--space-2) 0 0 var(--space-4);
+  line-height: 1.7;
+}
+
+/* ====================== TEKLI DERS / OTONOM MODE TOGGLE ==================== */
+.mode-toggle {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius);
+  background: var(--c-surface-2);
+  border: 1px solid var(--c-border);
+  width: fit-content;
+}
+
+.mode-toggle__item {
+  padding: 8px 16px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-text-soft);
+  font-weight: 550;
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: background var(--transition), color var(--transition);
+}
+
+.mode-toggle__item:hover {
+  color: var(--c-text);
+}
+
+.mode-toggle__item.is-active {
+  background: var(--c-surface);
+  color: var(--c-text);
+  box-shadow: var(--shadow-sm);
+}
+
+/* =========================== CANLI AJAN AKIŞI TERMİNALİ ==================== */
+.thought-terminal {
+  background: #0b0f1a;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  height: 380px;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #d7deee;
+}
+
+.thought-terminal:empty::before {
+  content: 'Bekleniyor…';
+  color: #5b6584;
+}
+
+.thought-line {
+  padding: 3px 0;
+  animation: thought-in 160ms ease;
+  word-break: break-word;
+}
+
+.thought-line__tag {
+  color: #8f9bbd;
+  margin-right: 4px;
+}
+
+.thought-line--info .thought-line__msg {
+  color: #8ecdff;
+}
+
+.thought-line--warn .thought-line__msg {
+  color: #ffd479;
+}
+
+.thought-line--error .thought-line__msg {
+  color: #ff8f8f;
+}
+
+.thought-line--success .thought-line__msg {
+  color: #7ee0a8;
+}
+
+@keyframes thought-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
 }
 
 .modal__head {
