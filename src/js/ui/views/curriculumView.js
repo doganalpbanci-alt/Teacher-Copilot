@@ -1,13 +1,17 @@
 /**
  * curriculumView.js - 📁 Müfredat & MEB Kitapları
  * ---------------------------------------------------------------------------
- * - MEB yıllık planını CSV/JSON olarak yükleme ve tabloya yazma
+ * - MEB yıllık planını CSV/JSON olarak (client-side, ücretsiz) veya PDF'ten
+ *   Yıllık Plan Ayrıştırıcı agent'ıyla (bkz. agentEngine.js) yükleme
  * - MEB kitap PDF'inden tarayıcı içinde (pdf.js) metin ayıklama ve kaydetme
  *   (dosyanın kendisi hiçbir yere yüklenmez - veritabanı şişmesini önler)
  */
 
 import { setHTML, qs, esc, toast, formatDate, bindDropzone } from '../dom.js';
 import { parseCsv, readFileAsText, mapCurriculumRow, extractPdfText } from '../../utils/fileParser.js';
+import { parseCurriculumPlanText } from '../../agentEngine.js';
+import { hasApiKey } from '../../services/apiKeyStore.js';
+import { openApiSettingsModal } from '../apiSettingsModal.js';
 import * as curriculum from '../../services/curriculumService.js';
 import * as books from '../../services/bookService.js';
 
@@ -31,6 +35,12 @@ export async function render(root) {
 
   async function handlePlanFiles(files) {
     const file = files[0];
+
+    if (file.name.toLowerCase().endsWith('.pdf')) {
+      await handlePlanPdf(file);
+      return;
+    }
+
     try {
       const text = await readFileAsText(file);
       const rows = file.name.toLowerCase().endsWith('.json')
@@ -55,6 +65,54 @@ export async function render(root) {
     } catch (error) {
       console.error(error);
       toast(`Yükleme başarısız: ${error.message}`, 'error');
+    }
+  }
+
+  /**
+   * MEB yıllık planı PDF olarak yüklendiğinde: pdf.js ile metni ayıklar (dosya
+   * hiçbir yere kaydedilmez), ardından "Yıllık Plan Ayrıştırıcı" agent'ıyla
+   * ünite/hafta/kazanım satırlarına dönüştürüp doğrudan içe aktarır.
+   */
+  async function handlePlanPdf(file) {
+    const status = qs('#plan-pdf-status', root);
+    const gradeLevel = Number(qs('#plan-pdf-grade', root).value);
+
+    if (!hasApiKey()) {
+      toast('PDF\'ten yıllık plan ayrıştırmak için önce "⚙️ API Ayarları" ile OpenAI anahtarınızı girin.', 'error');
+      openApiSettingsModal();
+      return;
+    }
+
+    status.textContent = '⏳ PDF metni ayıklanıyor…';
+    try {
+      const rawText = await extractPdfText(file, ({ page, totalPages }) => {
+        status.textContent = `⏳ Sayfa ${page}/${totalPages} işleniyor…`;
+      });
+
+      if (!rawText) {
+        status.textContent = '';
+        toast('PDF içinden metin ayıklanamadı (taranmış görsel olabilir).', 'error');
+        return;
+      }
+
+      status.textContent = '🤖 Yıllık Plan Ayrıştırıcı çalışıyor (ünite/hafta/kazanımlara bölünüyor)…';
+      const rows = await parseCurriculumPlanText({ gradeLevel, rawText });
+
+      if (!rows.length) {
+        status.textContent = '';
+        toast('Agent metinden hiçbir ünite/hafta satırı çıkaramadı. Metin PDF içinde biçim bozukluğu olabilir.', 'error');
+        return;
+      }
+
+      await curriculum.importPlans(rows);
+      const unitCount = new Set(rows.map((row) => row.unit_title)).size;
+      status.textContent = `✅ "${file.name}" içinden ${rows.length} hafta / ${unitCount} ünite ayrıştırılıp içe aktarıldı.`;
+      toast(`${rows.length} plan kaydı PDF'ten ayrıştırılıp içe aktarıldı.`, 'success');
+      await refreshPlans();
+    } catch (error) {
+      console.error(error);
+      status.textContent = '';
+      toast(`Yıllık plan ayrıştırılamadı: ${error.message}`, 'error');
     }
   }
 
@@ -227,16 +285,25 @@ function template() {
         <div class="card__head">
           <div>
             <h2 class="card__title">📄 MEB Yıllık Planı</h2>
-            <p class="card__desc">CSV veya JSON dosyasını yükleyin; ünite, hafta ve kazanımlar ayrıştırılır.</p>
+            <p class="card__desc">Temiz bir CSV/JSON'unuz varsa direkt yükleyin; elinizde yalnızca
+              MEB'in dağıttığı PDF varsa aşağıdan sınıfı seçip aynı alana PDF olarak bırakın -
+              Yıllık Plan Ayrıştırıcı agent'ı ünite/hafta/kazanımlara bölüp otomatik içe aktarır.</p>
           </div>
+        </div>
+
+        <div class="field">
+          <label class="field__label" for="plan-pdf-grade">PDF yüklerken sınıf seviyesi</label>
+          <select class="select" id="plan-pdf-grade">${gradeOptions(7)}</select>
+          <span class="field__hint">Yalnızca PDF yüklerken kullanılır; CSV/JSON'da sınıf her satırda kendisi belirtilir.</span>
         </div>
 
         <div class="dropzone" id="plan-dropzone">
           <span class="dropzone__icon">⬆️</span>
           <span class="dropzone__title">Dosyayı sürükleyin veya seçin</span>
-          <span class="dropzone__hint">.csv / .json · sütunlar: sinif, hafta, unite_no, unite_adi, kazanimlar</span>
-          <input type="file" accept=".csv,.json,text/csv,application/json" />
+          <span class="dropzone__hint">.csv / .json (ücretsiz, anında) · .pdf (agent ile ayrıştırılır, OpenAI anahtarı gerekir)</span>
+          <input type="file" accept=".csv,.json,text/csv,application/json,.pdf,application/pdf" />
         </div>
+        <p class="field__hint" id="plan-pdf-status"></p>
       </article>
 
       <!-- -------------------------- MEB kitap -------------------------- -->

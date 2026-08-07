@@ -4,10 +4,12 @@ MEB müfredatı uyumlu **ders planlama ve materyal üretim asistanı**.
 HTML / CSS / vanilla JS tabanlı, modüler bir arayüz; veri katmanı **Supabase** üzerinde çalışır.
 İleride **Proje A (Classroom Hub)** veritabanı ile entegre olacak şekilde tasarlanmıştır.
 
-> **Durum:** v0.4.0. Güvenlik yapılandırması, veritabanı şeması, veri erişim katmanı,
+> **Durum:** v0.5.0. Güvenlik yapılandırması, veritabanı şeması, veri erişim katmanı,
 > UI iskeleti, tekli ders Agent Engine'i, PDF metin ayıklama, 3 materyal alt-üreticisi,
 > arşivde satır içi düzenleme + feedback loop VE **Otonom Ünite Modu** (3 aşamalı
-> Multi-Agent Pipeline + self-correction + canlı ajan akışı + 0 maliyetli önbellekleme) hazır.
+> Multi-Agent Pipeline + self-correction + canlı ajan akışı + 0 maliyetli önbellekleme +
+> zorla yeniden üretim) hazır. Ayrıca **Yıllık Plan Ayrıştırıcı** ile PDF halindeki MEB
+> yıllık planları da agent yardımıyla içe aktarılabiliyor.
 
 ---
 
@@ -120,10 +122,10 @@ girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile t
 
 | Sekme | Durum |
 | --- | --- |
-| 📁 **Müfredat & MEB Kitapları** | CSV/JSON yıllık plan içe aktarma ✅ · PDF'ten tarayıcı içi metin ayıklama (pdf.js) ✅ |
-| 🪄 **Ders Planla (AI Studio)** | **Tekli Ders**: form ✅ · canlı JSON üretimi ✅ · zaman çizelgeli kart ✅ · kaydet ✅ · 3 materyal alt-üreticisi ✅ — **Otonom Ünite Modu**: 3 aşamalı Multi-Agent Pipeline ✅ · canlı ajan akışı ✅ · self-correction ✅ · önbellekleme ✅ |
+| 📁 **Müfredat & MEB Kitapları** | CSV/JSON yıllık plan içe aktarma ✅ · **PDF yıllık plan → Yıllık Plan Ayrıştırıcı agent** ✅ · PDF'ten tarayıcı içi metin ayıklama (pdf.js) ✅ |
+| 🪄 **Ders Planla (AI Studio)** | **Tekli Ders**: form ✅ · canlı JSON üretimi ✅ · zaman çizelgeli kart ✅ · kaydet ✅ · 3 materyal alt-üreticisi ✅ · boş kelime listesinde oyun üretim uyarısı ✅ — **Otonom Ünite Modu**: 3 aşamalı Multi-Agent Pipeline ✅ · canlı ajan akışı ✅ · self-correction ✅ · önbellekleme ✅ · 🔁 zorla yeniden üretim ✅ · son görüntülenen bloğu hatırlama ✅ |
 | 📚 **Geçmiş Ders Arşivi** | Listeleme, filtre, arama, satır içi düzenleme, feedback + puanlama ✅ |
-| 🎮 **Hub Materyal Bağlantısı** | Materyal listesi + payload üretimi + JSON dışa aktarım ✅ · Hub API push ⏳ |
+| 🎮 **Hub Materyal Bağlantısı** | Materyal listesi + payload üretimi + JSON dışa aktarım ✅ · satır silme ✅ · Hub API push ⏳ |
 
 ### 🪄 Pedagojik Ders Planlayıcı Agent Engine
 
@@ -211,6 +213,18 @@ AG-3 hiç çağrılmaz, Canlı Ajan Akışı'nda "💾 önbellekte bulundu" sat�
 haritasındaki her ders, tıklanarak ayrı ayrı üretilir/görüntülenir (lazy: yalnızca istenen
 blok tam üretilir, diğerleri AG-1'in taslak başlık/odak bilgisiyle bekler).
 
+**🔁 Zorla Yeniden Üretim:** Görüntülenen bloğun kart başlığındaki "🔁 Bu Bloğu Yeniden Üret"
+butonu, onay penceresinden sonra önbelleği bilerek yoksayıp `forceRegenerate: true` ile
+pipeline'ı yeniden çalıştırır (AG-2/AG-3 tekrar çağrılır, yeni sonuç eski kaydın üzerine
+kaydedilebilir). Ayrıca form aynı sınıf/ünite ile tekrar gönderildiğinde (stepper'daki başka
+bir bloğa geçilmeden), pipeline otomatik olarak **son görüntülenen bloğa** döner - her
+resubmit'te 1. bloğa sıfırlanmaz.
+
+**⚠️ Hata mesajları:** `callAgentJSON`, OpenAI'dan dönen 429 durumunu ayırt eder - kota/bakiye
+tükenmişse ("insufficient_quota") kullanıcıya `platform.openai.com` kontrolü önerilir, aksi
+halde geçici rate-limit için birkaç saniye sonra tekrar denemesi söylenir; 5xx sunucu
+hatalarında ayrı bir "geçici sorun" mesajı gösterilir - tüm mesajlar toast olarak Türkçe verilir.
+
 ### 🧪 Materyal Alt-Üreticileri (sub-agents)
 
 Üretilen ders kartının altındaki 3 buton, aynı `agentEngine.js` çağrı katmanını kullanarak
@@ -225,6 +239,11 @@ kendi modalinde önizlenip `materials` tablosuna kaydedilebilir veya `.json` ola
 
 Materyal, ders henüz Supabase'e kaydedilmemişse `lesson_id: null` ile kaydedilir (bağlantısız);
 ders kaydedildikten sonra üretilen materyaller otomatik olarak o dersin `id`'sine bağlanır.
+Hub ekranındaki her satırda bir "Sil" butonu bulunur (onay penceresiyle, geri alınamaz).
+
+Ders planında hedef kelime listesi (`target_vocab`) boşsa (ör. AG-2 üretmediyse), "🎮 HTML5
+Oyun Kodu Üret" modalı üretime başlamadan önce bunu bir uyarı olarak gösterir - agent yine de
+boş listeyle üretim yapabilir ama öğretmen bunun farkında olur.
 
 **Oyun kodu güvenliği:** Üretilen HTML/JS, `sandbox="allow-scripts"` (allow-same-origin OLMADAN)
 bir `<iframe>` içinde çalıştırılır - opak origin sayesinde sayfanın `localStorage`'ına
@@ -248,6 +267,20 @@ sinif,hafta,unite_no,unite_adi,kazanimlar
 7,2,1,Appearance,E7.1.R1. Kısa metinleri okur
 ```
 
+### 🤖 Yıllık Plan Ayrıştırıcı (PDF ile içe aktarma)
+
+Gerçek MEB yıllık planları çoğu zaman temiz bir CSV/JSON değil, biçimlendirmesi dağınık bir
+PDF'tir (birleşik hücreler, sayfa kırılmaları, tutarsız başlıklar). **Müfredat & MEB
+Kitapları** sekmesindeki dropzone artık `.pdf` dosyalarını da kabul eder: sınıf seçilip PDF
+bırakıldığında, metin önce `pdf.js` ile tarayıcı içinde ayıklanır (dosyanın kendisi hiçbir
+yere gönderilmez), ardından `agentEngine.js#parseCurriculumPlanText` bu ham/dağınık metni
+OpenAI'a gönderip `{ unit_no, unit_title, week_no, learning_outcomes }` şeklinde temiz satırlara
+dönüştürür; sonuç doğrudan `curriculum.importPlans()` ile tabloya aktarılır. CSV/JSON yolu
+anlık ve ücretsizdir; PDF yolu bir OpenAI çağrısı gerektirdiğinden **API anahtarı ister** -
+anahtar yoksa akış otomatik olarak "⚙️ API Ayarları" penceresini açar. Metin uzunluğu ilk
+15.000 karakterle sınırlıdır (çok uzun planlar için gerekirse birden fazla PDF'e bölünüp ayrı
+ayrı yüklenmelidir).
+
 ---
 
 ## 🗃️ Veri modeli
@@ -267,7 +300,13 @@ sinif,hafta,unite_no,unite_adi,kazanimlar
 2. Supabase Auth + kullanıcı bazlı RLS politikaları.
 3. Agent anahtarını sunucu tarafına taşıyan bir backend/serverless proxy (BYOK riskini ortadan kaldırmak için).
 4. Taranmış (görsel tabanlı, metin katmanı olmayan) PDF'ler için OCR desteği - şu an yalnızca
-   metin katmanı olan PDF'lerden ayıklama yapılabiliyor.
-5. Otonom Ünite Modu'nda önbelleği bilerek yoksayıp bir bloğu yeniden ürettirecek açık bir
-   "🔁 Yeniden Üret" butonu (şu an yalnızca ilk üretimde önbellek kontrolü var; mevcut bir
-   kaydı zorla yenilemek için Arşiv'den silip tekrar üretmek gerekiyor).
+   metin katmanı olan PDF'lerden ayıklama yapılabiliyor (hem kitap hem yıllık plan yükleme akışları için).
+5. Serbest metin (Otonom Asistan Girdisi) ile form alanları aynı anda dolu ama birbiriyle
+   çelişkili verildiğinde hangisinin önceleneceğine dair açık bir kural/uyarı yok.
+6. Modallarda (materyal üretici, API ayarları, canlı ajan akışı) focus-trap ve Escape-ile-kapama
+   gibi klavye erişilebilirliği eksik.
+7. Studio görünümünde Tekli Ders ve Otonom Ünite kartları aynı anda DOM'da (yalnızca `hidden`
+   ile gizleniyor) ve `lessonCard.js`'nin ürettiği id'ler (`#btn-save-plan` vb.) her iki modda
+   da aynı - uygulama kodu hep doğru kapsayıcıya göre sorgu yaptığından kullanıcıya yansıyan bir
+   hata yok, ama harici scriptler/testler global `id` seçicisiyle yanlış elemanı bulabilir; ileride
+   `lessonCard.js`'ye bir id-prefix parametresi eklenmesi önerilir.

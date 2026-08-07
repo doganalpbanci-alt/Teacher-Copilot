@@ -77,8 +77,18 @@ export function openGameGeneratorModal(plan, meta, getLessonId) {
   renderSelector();
 
   function renderSelector() {
+    const hasVocab = plan.presentation.target_vocab.length > 0;
     body.innerHTML = `
       <p class="modal__desc">Hedef kelimeler: <strong>${esc(plan.presentation.target_vocab.join(', ') || '—')}</strong></p>
+      ${
+        hasVocab
+          ? ''
+          : `<div class="alert alert--warn">
+              <span class="alert__icon">⚠️</span>
+              <span>Bu ders planında hedef kelime listesi boş. Oyun yine de üretilebilir ama kalitesi
+              düşük olabilir - dilerseniz önce ders planını düzenleyip birkaç kelime ekleyin.</span>
+            </div>`
+      }
       <div class="field">
         <label class="field__label" for="game-gen-type">Oyun türü</label>
         <select class="select" id="game-gen-type">

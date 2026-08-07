@@ -84,6 +84,17 @@ async function callAgentJSON(systemPrompt, userPrompt, options = {}) {
     if (response.status === 401) {
       throw new Error('API anahtarı geçersiz. Lütfen "⚙️ API Ayarları"ndan kontrol edin.');
     }
+    if (response.status === 429) {
+      const isQuota = errorBody?.error?.code === 'insufficient_quota';
+      throw new Error(
+        isQuota
+          ? 'OpenAI hesabınızın kotası/bakiyesi tükendi. platform.openai.com üzerinden kontrol edin.'
+          : 'OpenAI istek limiti aşıldı (rate limit). Birkaç saniye bekleyip tekrar deneyin.'
+      );
+    }
+    if (response.status >= 500) {
+      throw new Error('OpenAI sunucu tarafında geçici bir sorun yaşıyor. Lütfen tekrar deneyin.');
+    }
     throw new Error(errorBody?.error?.message || `OpenAI API hatası (HTTP ${response.status})`);
   }
 
@@ -620,6 +631,7 @@ Yukarıdaki planı denetim kriterlerine göre değerlendir ve sistem talimatınd
  *   findCachedBlock?: (q: { gradeLevel: number, unitTitle: string, blockNo: number }) => Promise<object|null>,
  *   onEvent?: (event: PipelineEvent) => void,
  *   maxRevisions?: number,
+ *   forceRegenerate?: boolean,
  * }} input
  */
 export async function runUnitPipeline(input) {
@@ -634,6 +646,7 @@ export async function runUnitPipeline(input) {
     findCachedBlock,
     onEvent,
     maxRevisions = 2,
+    forceRegenerate = false,
   } = input;
 
   const emit = (agent, label, level, message) => onEvent?.({ agent, label, level, message });
@@ -687,7 +700,10 @@ export async function runUnitPipeline(input) {
   );
 
   // --- Önbellek kontrolü: aynı (sınıf, ünite, blok) daha önce üretildiyse 0 maliyetle kullan ---
-  if (findCachedBlock && gradeLevel && unitTitle) {
+  // forceRegenerate=true iken (öğretmen "Yeniden Üret" derse) bu adım tamamen atlanır.
+  if (forceRegenerate) {
+    emit('AG-1', 'Curriculum Planner', 'info', '🔁 Önbellek yoksayılıyor, blok yeniden üretilecek…');
+  } else if (findCachedBlock && gradeLevel && unitTitle) {
     const cached = await findCachedBlock({ gradeLevel, unitTitle, blockNo: targetBlock.block_no });
     if (cached) {
       emit(
@@ -974,6 +990,85 @@ sorguları ve tahta etkinlik önerileri üret.
     search_queries: arr(raw.search_queries),
     board_activities: arr(raw.board_activities),
   };
+}
+
+// ===========================================================================
+// 3) Yıllık Plan Ayrıştırıcı
+// ---------------------------------------------------------------------------
+// MEB yıllık planları genelde temiz bir CSV/JSON olarak değil, PDF/Word
+// belgesi olarak elde bulunur. Bu ajan, pdf.js ile ayıklanmış (biçimlendirmesi
+// bozulmuş) ham metni curriculum_plans şemasına uygun satırlara ayrıştırır -
+// bkz. ui/views/curriculumView.js.
+// ===========================================================================
+
+const CURRICULUM_PARSER_SYSTEM_PROMPT = `
+Sen, MEB (Milli Eğitim Bakanlığı) İngilizce dersi yıllık planlarını okuyup yapılandırılmış
+veriye dönüştüren bir "Yıllık Plan Ayrıştırıcı" ajanısın. Sana PDF'ten ayıklanmış, satır
+sonları ve biçimlendirmesi bozulmuş ham metin verilecek. Görevin bu dağınık metni ünite/
+hafta/kazanım yapısına ayrıştırmaktır.
+
+KURALLAR:
+1. SADECE geçerli JSON döndür:
+{ "rows": [ { "unit_no": number|null, "unit_title": string, "week_no": number|null, "learning_outcomes": string[] } ] }
+   Açıklama, markdown kod bloğu, ek metin YOK.
+2. Metinde birden fazla hafta/ünite varsa HER birini ayrı bir satır (row) olarak çıkar.
+   Aynı ünite birden fazla hafta sürüyorsa, her hafta için ayrı satır oluştur (week_no
+   farklı, unit_title/unit_no aynı kalabilir).
+3. "learning_outcomes" alanına o hafta/üniteye ait TÜM kazanım kodu+açıklamalarını
+   (örn. "E7.1.L1. Öğrenciler ... anlar") olduğu gibi, kısaltmadan diz.
+4. Metinde sınıf seviyesi geçse bile JSON'a EKLEME - kullanıcı sınıfı ayrıca belirtiyor.
+5. Emin olmadığın veya anlamsız/bozuk görünen satırları ATLA; halüsinasyonla kazanım
+   UYDURMA - yalnızca metinde gerçekten geçen bilgiyi yapılandır.
+6. Metin birden fazla ünite/dönem içeriyorsa TÜMÜNÜ işle, kısaltma yapma.
+`.trim();
+
+/**
+ * @typedef {Object} ParsedCurriculumRow
+ * @property {number} grade_level
+ * @property {number|null} unit_no
+ * @property {string} unit_title
+ * @property {number|null} week_no
+ * @property {string[]} learning_outcomes
+ */
+
+/**
+ * PDF'ten ayıklanmış ham bir MEB yıllık plan metnini, curriculum_plans
+ * tablosuna toplu eklenebilecek satırlara ayrıştırır.
+ *
+ * @param {{ gradeLevel: number, rawText: string }} input
+ * @returns {Promise<ParsedCurriculumRow[]>}
+ */
+export async function parseCurriculumPlanText({ gradeLevel, rawText }) {
+  const trimmedText = rawText.trim().slice(0, 15_000);
+  const userPrompt = `
+SINIF SEVİYESİ: ${gradeLevel}. sınıf
+
+HAM METİN (MEB yıllık planından PDF ile ayıklandı, biçimlendirme bozuk olabilir):
+"""
+${trimmedText}
+"""
+
+Yukarıdaki metni sistem talimatındaki JSON şemasına göre ayrıştır.
+  `.trim();
+
+  const raw = await callAgentJSON(CURRICULUM_PARSER_SYSTEM_PROMPT, userPrompt, {
+    maxTokens: 4000,
+    temperature: 0.2,
+  });
+
+  const rows = Array.isArray(raw.rows) ? raw.rows : [];
+  return rows
+    .map((row) => {
+      const r = obj(row);
+      return {
+        grade_level: gradeLevel,
+        unit_no: toIntOrNull(r.unit_no),
+        unit_title: str(r.unit_title).trim(),
+        week_no: toIntOrNull(r.week_no),
+        learning_outcomes: arr(r.learning_outcomes),
+      };
+    })
+    .filter((row) => row.unit_title);
 }
 
 // ===========================================================================

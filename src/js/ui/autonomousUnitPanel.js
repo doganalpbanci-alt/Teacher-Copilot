@@ -52,6 +52,8 @@ export function mountAutonomousUnitPanel(root) {
   const savedLessonIdByBlock = new Map();
   /** Aynı anda iki pipeline çalışmasın (ana buton + blok stepper aynı sonuç panelini paylaşır). */
   let isRunning = false;
+  /** Ana "Otonom Planla" butonuna tekrar basınca aynı ünitedeyse en son görüntülenen bloğa döner. */
+  let lastViewed = null;
 
   gradeSelect.addEventListener('change', () => {
     updateModeBadge();
@@ -59,7 +61,11 @@ export function mountAutonomousUnitPanel(root) {
   });
   qs('#auto-form', root).addEventListener('submit', (event) => {
     event.preventDefault();
-    runPipeline({});
+    const gradeLevel = Number(gradeSelect.value);
+    const unitTitle = manualUnitInput.value.trim() || unitSelect.value;
+    const sameContextAsLastView =
+      lastViewed && lastViewed.gradeLevel === gradeLevel && lastViewed.unitTitle === unitTitle;
+    runPipeline({ blockNo: sameContextAsLastView ? lastViewed.blockNo : undefined });
   });
 
   updateModeBadge();
@@ -115,8 +121,8 @@ export function mountAutonomousUnitPanel(root) {
     }
   }
 
-  /** @param {{ blockNo?: number }} override */
-  async function runPipeline({ blockNo }) {
+  /** @param {{ blockNo?: number, forceRegenerate?: boolean }} override */
+  async function runPipeline({ blockNo, forceRegenerate = false }) {
     if (isRunning) {
       toast('Bir pipeline zaten çalışıyor, lütfen tamamlanmasını bekleyin.', 'error');
       return;
@@ -156,6 +162,7 @@ export function mountAutonomousUnitPanel(root) {
         findCachedBlock: lessons.findCachedBlock,
         onEvent: appendThoughtStreamLog,
         maxRevisions: 2,
+        forceRegenerate,
       });
 
       finishThoughtStream(true);
@@ -179,17 +186,20 @@ export function mountAutonomousUnitPanel(root) {
     }
   }
 
-  /** Blok stepper butonlarını aktif/pasif yapar (bir pipeline çalışırken tıklanmasın). */
+  /** Blok stepper + yeniden üret butonlarını aktif/pasif yapar (bir pipeline çalışırken tıklanmasın). */
   function setStepperEnabled(enabled) {
     resultContainer.querySelectorAll('[data-block-no]').forEach((button) => {
       button.disabled = !enabled;
     });
+    const regenerateBtn = qs('#auto-regenerate', resultContainer);
+    if (regenerateBtn) regenerateBtn.disabled = !enabled;
   }
 
   function renderResult() {
     const { blocks, targetBlockNo, gradeLevel, unitTitle, mode, plan, critique, fromCache, cachedLessonId } =
       lastResult;
 
+    lastViewed = { gradeLevel, unitTitle, blockNo: targetBlockNo };
     const savedId = fromCache ? cachedLessonId : savedLessonIdByBlock.get(targetBlockNo) ?? null;
 
     resultContainer.innerHTML = `
@@ -199,6 +209,7 @@ export function mountAutonomousUnitPanel(root) {
             <h2 class="card__title">🗺️ Ünite Blok Haritası</h2>
             <p class="card__desc">${esc(unitTitle)} · ${esc(gradeLevel)}. sınıf · ${esc(modeLabel(mode))}</p>
           </div>
+          <button class="btn btn--sm" type="button" id="auto-regenerate">🔁 Bu Bloğu Yeniden Üret</button>
         </div>
         <div class="unit-stepper">
           ${blocks
@@ -243,6 +254,12 @@ export function mountAutonomousUnitPanel(root) {
         runPipeline({ blockNo });
       })
     );
+
+    qs('#auto-regenerate', resultContainer).addEventListener('click', () => {
+      if (isRunning) return;
+      if (!confirm('Bu blok önbelleği yoksayılarak agent ile yeniden üretilecek. Devam edilsin mi?')) return;
+      runPipeline({ blockNo: targetBlockNo, forceRegenerate: true });
+    });
 
     const cardEl = qs('#auto-lesson-card', resultContainer);
     const saveBtn = qs('#btn-save-plan', cardEl);
