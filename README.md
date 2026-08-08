@@ -4,22 +4,30 @@ MEB müfredatı uyumlu **ders planlama ve materyal üretim asistanı**.
 HTML / CSS / vanilla JS tabanlı, modüler bir arayüz; veri katmanı **Supabase** üzerinde çalışır.
 İleride **Proje A (Classroom Hub)** veritabanı ile entegre olacak şekilde tasarlanmıştır.
 
-> **Durum:** v0.6.0. Güvenlik yapılandırması, veritabanı şeması, veri erişim katmanı,
+> **Durum:** v0.7.0. Güvenlik yapılandırması, veritabanı şeması, veri erişim katmanı,
 > UI iskeleti, tekli ders Agent Engine'i, PDF metin ayıklama, 4 materyal alt-üreticisi,
 > arşivde satır içi düzenleme + feedback loop VE **Otonom Ünite Modu** (3 aşamalı
 > Multi-Agent Pipeline + self-correction + canlı ajan akışı + 0 maliyetli önbellekleme +
 > zorla yeniden üretim) hazır. Ayrıca **Yıllık Plan Ayrıştırıcı** ile PDF halindeki MEB
 > yıllık planları da agent yardımıyla içe aktarılabiliyor; Otonom Ünite Modu'na eklenen
 > **Playful Summer School** modu, 1-4. sınıf karma yaz okulu gruplarına yönelik çok
-> günlü, eğlenceli/etkinlik tabanlı program üretebiliyor.
+> günlü, eğlenceli/etkinlik tabanlı program üretebiliyor. Açılış ekranı artık kalıcı
+> hafızalı, tool-calling destekli bir **🏠 Ana Sayfa site asistanı**: sohbetle ders/ünite/
+> materyal ürettirebilir, arayıp listeleyebilir, onay isteyerek silebilirsiniz.
 
 ---
 
 ## 🔐 Güvenlik (public repo)
 
 - `.env`, `public/env.js`, `node_modules/`, `*.log` ve anahtar dosyaları `.gitignore` ile korunur.
-- Kodda **hardcoded anahtar yoktur**; Supabase değerleri `src/js/config.js` üzerinden ortam
-  değişkenlerinden okunur. Tarayıcıya yalnızca `VITE_` önekli değerler açılır.
+- Supabase değerleri `src/js/config.js` üzerinden ortam değişkenlerinden okunur; `VITE_SUPABASE_URL` /
+  `VITE_SUPABASE_ANON_KEY` env ile HER ZAMAN başka bir projeye geçirilebilir. Bu ikilinin
+  varsayılan bir proje için `config.js` içinde **kasıtlı olarak** kodda durduğunu fark
+  edeceksiniz - bu bir hata değil: Supabase'in güvenlik modelinde erişim kontrolü anahtarın
+  gizliliğiyle değil, veritabanındaki Row Level Security politikalarıyla sağlanır; anon/
+  publishable key zaten derlenmiş JS paketine gömülüp herkese açık hale gelir (bkz. aşağıdaki
+  RLS notu). **Gerçek gizli anahtarlar** (OPENAI_API_KEY, Supabase **service_role** key) bunun
+  DIŞINDADIR ve hiçbir zaman koda/repoya yazılmaz. Tarayıcıya yalnızca `VITE_` önekli değerler açılır.
 - **OpenAI API anahtarı (BYOK):** Proje şu an GitHub Pages gibi sunucu içermeyen statik bir
   ortamda yayınlandığından, kullanıcı kendi OpenAI anahtarını sağ üstteki **"⚙️ API Ayarları"**
   penceresinden girer. Anahtar **yalnızca kullanıcının kendi tarayıcısında** (`localStorage`)
@@ -58,7 +66,17 @@ Supabase yapılandırılmadan da uygulama açılır: **demo mod**da veriler
 ### Veritabanı
 
 Supabase Dashboard → **SQL Editor** → `db/schema_planner.sql` dosyasını yapıştırıp çalıştırın.
-Script idempotent'tir; tabloları, indeksleri, RLS politikalarını ve `meb-books` storage bucket'ını oluşturur.
+Script idempotent'tir; tabloları, indeksleri, RLS politikalarını ve `meb-books` storage bucket'ını
+oluşturur - script değiştiğinde (örn. yeni bir tablo/politika eklendiğinde) mevcut projelerde de
+**tekrar çalıştırılması güvenlidir**.
+
+**RLS modeli:** Uygulamanın henüz bir giriş (Supabase Auth) sistemi yok - BYOK, tek kullanıcılı
+kişisel bir araç olarak tasarlandı ve her istek yalnızca **anon** anahtarla yapılıyor. Bu yüzden
+tüm tablolarda anon rolüne tam CRUD (select/insert/update/delete) açıktır; `authenticated`
+politikası ileride gerçek bir login akışı eklenirse diye korunur ama şu an hiçbir isteğe
+ulaşılmıyor. **Bunu atlarsanız** (yalnızca eski bir "anon: sadece okuma" politikasıyla kalırsanız)
+uygulama verileri LİSTELEYEBİLİR ama HİÇBİR ŞEY KAYDEDEMEZ - `new row violates row-level security
+policy` hatası alırsınız; çözüm, güncel `schema_planner.sql`'i tekrar çalıştırmaktır.
 
 ---
 
@@ -102,6 +120,7 @@ girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile t
         │   ├── bookService.js
         │   ├── lessonService.js
         │   ├── materialService.js
+        │   ├── chatService.js # Ana Sayfa asistanının kalıcı sohbet geçmişi
         │   ├── apiKeyStore.js # OpenAI anahtarının localStorage katmanı (BYOK)
         │   └── localStore.js
         ├── utils/
@@ -110,12 +129,12 @@ girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile t
         └── ui/
             ├── dom.js                     # DOM yardımcıları, toast, dropzone
             ├── apiSettingsModal.js        # ⚙️ API Ayarları modalı
-            ├── materialGeneratorModal.js  # 🎮/🎧/📺 materyal üretici modalı (sandbox'lı oyun önizleme)
+            ├── materialGeneratorModal.js  # 🎮/🎧/📺/📝 materyal üretici modalı (sandbox'lı oyun önizleme)
             ├── agentThoughtStreamModal.js # 🧠 Canlı Ajan Akışı - pipeline'ın gerçek zamanlı log paneli
             ├── autonomousUnitPanel.js     # 🤖 Otonom Ünite Modu paneli (Ders Planla'nın 2. modu)
             ├── lessonCard.js              # Zaman çizelgeli kart render'ı (Studio + Arşiv ortak)
             ├── lessonEditForm.js          # Arşivde satır içi düzenleme formu
-            └── views/                      # 4 ana sekme
+            └── views/                      # homeView + 4 ana sekme
 ```
 
 ---
@@ -124,6 +143,7 @@ girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile t
 
 | Sekme | Durum |
 | --- | --- |
+| 🏠 **Ana Sayfa** | Kalıcı hafızalı, tool-calling destekli site asistanı ✅ - varsayılan açılış ekranı |
 | 📁 **Müfredat & MEB Kitapları** | CSV/JSON yıllık plan içe aktarma ✅ · **PDF yıllık plan → Yıllık Plan Ayrıştırıcı agent** ✅ · PDF'ten tarayıcı içi metin ayıklama (pdf.js) ✅ |
 | 🪄 **Ders Planla (AI Studio)** | **Tekli Ders**: form ✅ · canlı JSON üretimi ✅ · zaman çizelgeli kart ✅ · kaydet ✅ · 4 materyal alt-üreticisi ✅ · boş kelime listesinde oyun üretim uyarısı ✅ — **Otonom Ünite Modu**: 3 aşamalı Multi-Agent Pipeline ✅ · canlı ajan akışı ✅ · self-correction ✅ · önbellekleme ✅ · 🔁 zorla yeniden üretim ✅ · son görüntülenen bloğu hatırlama ✅ · **🎈 Playful Summer School modu (1-4. sınıf karma yaz okulu)** ✅ |
 | 📚 **Geçmiş Ders Arşivi** | Listeleme, filtre, arama, satır içi düzenleme, feedback + puanlama ✅ |
@@ -323,6 +343,40 @@ anahtar yoksa akış otomatik olarak "⚙️ API Ayarları" penceresini açar. M
 15.000 karakterle sınırlıdır (çok uzun planlar için gerekirse birden fazla PDF'e bölünüp ayrı
 ayrı yüklenmelidir).
 
+### 🏠 Ana Sayfa Site Asistanı
+
+Uygulama artık **Ana Sayfa** ile açılır: öğretmenin serbest metinle konuştuğu, gerektiğinde
+uygulamanın kendi ajanlarını ve verilerini OpenAI **tool-calling** ile yöneten bir sohbet
+asistanı (`ui/views/homeView.js`, sistem promptu + araç şemaları `agentEngine.js#ASSISTANT_TOOLS`).
+
+**Hafıza:** Her mesaj `chat_messages` tablosuna (Supabase varsa) ya da localStorage'a (demo modda)
+kalıcı olarak yazılır - sayfa yenilense, tarayıcı kapatılsa bile sohbet kaldığı yerden devam eder.
+"🗑️" butonuyla geçmiş tamamen temizlenebilir.
+
+**Yönetebildiği araçlar:**
+
+| Araç | Ne yapar |
+| --- | --- |
+| `search_curriculum` | MEB müfredatında sınıf/ünite bazlı kazanım arar (salt okunur) |
+| `list_lessons` | Kayıtlı ders planlarını listeler/arar (salt okunur) |
+| `list_materials` | Kayıtlı materyalleri listeler (salt okunur) |
+| `generate_lesson` | Tekli Ders agent'ını çağırır, ürettiği planı kaydeder |
+| `plan_unit` | Otonom Ünite Modu'nun 3 ajanlı pipeline'ını çalıştırır (Yaz Okulu dahil), bloğu kaydeder |
+| `generate_material` | Kayıtlı bir dersin planına özel oyun/dinleme/görsel/worksheet üretir ve kaydeder |
+| `delete_lesson` / `delete_material` | Kaydı **kalıcı olarak** siler |
+
+**Güvenlik rayı:** Silme araçları çağrıldığında `homeView.js` tarayıcının `confirm()` penceresini
+açar - kullanıcı onaylamadan gerçek silme işlemi hiç çalışmaz. Bu, modelin kendi "önce sorayım"
+davranışına ek, kod seviyesinde zorunlu bir katmandır (sistem promptu da modele önce teyit
+sorması gerektiğini söyler, ama bu tek başına güvenilir bir bariyer değildir).
+
+**Mimari:** `agentEngine.js`, tool-calling turunu (`runAssistantTurn`) OpenAI'a atar ve modelin
+ham mesajını (metin veya `tool_calls`) döner - araçların GERÇEK yürütülmesi (hangi serviste hangi
+fonksiyon çağrılacağı) kasıtlı olarak `homeView.js`'te kalır, böylece `agentEngine.js` hiçbir
+zaman `services/*.js`'e bağımlı olmaz (katman ayrımı korunur). Çok adımlı bir istek (örn. "ders
+üret, sonra ona bir oyun da üret") en fazla 6 ardışık araç çağrısı döngüsüyle sınırlıdır
+(sonsuz döngü/maliyet koruması).
+
 ---
 
 ## 🗃️ Veri modeli
@@ -333,6 +387,7 @@ ayrı yüklenmelidir).
 | `meb_books` | Ders kitabı PDF URL'i + çıkarılan metin |
 | `lesson_plans` | Ders planı: PPP akışı (JSONB), dinleme metni, oyun verisi, feedback, puan, `block_no` (Otonom Ünite önbellek anahtarı) |
 | `materials` | Derse bağlı materyaller: `GAME` / `WORKSHEET` / `LISTENING` / `SLIDE` |
+| `chat_messages` | Ana Sayfa asistanının sohbet geçmişi (role/content/tool_calls - OpenAI mesaj formatıyla birebir) |
 
 ---
 

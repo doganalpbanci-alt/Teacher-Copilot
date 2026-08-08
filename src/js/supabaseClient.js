@@ -58,6 +58,7 @@ export const TABLES = Object.freeze({
   MEB_BOOKS: 'meb_books',
   LESSON_PLANS: 'lesson_plans',
   MATERIALS: 'materials',
+  CHAT_MESSAGES: 'chat_messages',
 });
 
 /** materials.type için izin verilen değerler (SQL enum ile birebir). */

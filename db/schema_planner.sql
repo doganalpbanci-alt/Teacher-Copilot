@@ -100,25 +100,55 @@ comment on table public.materials is 'Ders planına bağlı üretilmiş materyal
 create index if not exists idx_materials_lesson on public.materials (lesson_id);
 create index if not exists idx_materials_type   on public.materials (type);
 
+-- ---------------------------------------------------------------------------
+-- 5) chat_messages : Ana Sayfa'daki AI asistanının sohbet geçmişi
+-- ---------------------------------------------------------------------------
+do $$
+begin
+  if not exists (select 1 from pg_type where typname = 'chat_role') then
+    create type public.chat_role as enum ('user', 'assistant', 'tool');
+  end if;
+end
+$$;
+
+create table if not exists public.chat_messages (
+    id         uuid primary key default gen_random_uuid(),
+    role       public.chat_role not null,
+    content    text,                          -- kullanıcı/asistan metni (tool mesajlarında JSON sonucu)
+    tool_calls jsonb,                          -- asistanın istediği araç çağrıları (varsa)
+    tool_call_id text,                         -- role='tool' ise, karşılık geldiği çağrının id'si
+    tool_name  text,                           -- role='tool' ise, çalıştırılan aracın adı
+    created_at timestamptz not null default now()
+);
+
+comment on table public.chat_messages is 'Ana Sayfa''daki "site asistanı" sohbet geçmişi - OpenAI tool-calling mesaj dizisiyle birebir eşlenir.';
+
+create index if not exists idx_chat_messages_created on public.chat_messages (created_at);
+
 -- ===========================================================================
 -- Row Level Security (RLS)
 -- ---------------------------------------------------------------------------
--- Public repo / anon key ile çalıştığı için RLS AÇIK bırakılır.
--- Aşağıdaki politikalar "giriş yapmış (authenticated) kullanıcı her şeyi
--- yapabilir" varsayımıyla yazılmıştır. Çok kullanıcılı senaryoya geçerken
--- owner (user_id) kolonu ekleyip politikaları daraltın.
+-- Uygulamanın henüz bir giriş (Supabase Auth) sistemi YOK - tek kullanıcı,
+-- BYOK (kendi OpenAI anahtarını giren) bir kişisel araç olarak tasarlandı ve
+-- her istek yalnızca ANON anahtarla yapılıyor. Bu yüzden anon rolüne tam CRUD
+-- (select/insert/update/delete) açılır - "authenticated" politikası ileride
+-- gerçek bir login akışı eklenirse (bkz. README > Sonraki adımlar) devreye
+-- girecek şekilde dursun diye korunur, ama şu an hiçbir istek bu role
+-- ulaşmıyor. Çok kullanıcılı bir senaryoya geçerken owner (user_id) kolonu
+-- ekleyip anon politikasını daraltın/kaldırın.
 -- ===========================================================================
 
 alter table public.curriculum_plans enable row level security;
 alter table public.meb_books        enable row level security;
 alter table public.lesson_plans     enable row level security;
 alter table public.materials        enable row level security;
+alter table public.chat_messages    enable row level security;
 
 do $$
 declare
   t text;
 begin
-  foreach t in array array['curriculum_plans', 'meb_books', 'lesson_plans', 'materials']
+  foreach t in array array['curriculum_plans', 'meb_books', 'lesson_plans', 'materials', 'chat_messages']
   loop
     execute format(
       'drop policy if exists "%1$s_authenticated_all" on public.%1$I', t
@@ -128,13 +158,18 @@ begin
          for all to authenticated using (true) with check (true)', t
     );
 
-    -- Geliştirme kolaylığı için okuma anon''a açıktır. Üretimde kaldırın.
+    -- Eski sürümlerde yalnızca SELECT açan politikanın kalıntısı varsa temizle.
     execute format(
       'drop policy if exists "%1$s_anon_read" on public.%1$I', t
     );
+
+    -- Auth sistemi gelene kadar anon anahtarla tam CRUD (bkz. yukarıdaki not).
     execute format(
-      'create policy "%1$s_anon_read" on public.%1$I
-         for select to anon using (true)', t
+      'drop policy if exists "%1$s_anon_all" on public.%1$I', t
+    );
+    execute format(
+      'create policy "%1$s_anon_all" on public.%1$I
+         for all to anon using (true) with check (true)', t
     );
   end loop;
 end
