@@ -28,16 +28,17 @@ const REQUEST_TIMEOUT_MS = 60_000;
 // ===========================================================================
 
 /**
- * OpenAI Chat Completions API'sini json_object modunda çağırır ve ayrıştırılmış
- * (ama henüz normalize edilmemiş) JSON'u döner. Tüm agent fonksiyonları bu
- * ortak katmanı kullanır; hata mesajları ve zaman aşımı davranışı tektir.
+ * OpenAI Chat Completions API'sine çağrı atan tek ortak fonksiyon. Hata
+ * mesajları ve zaman aşımı davranışı burada TEK bir yerde tanımlanır; hem
+ * `callAgentJSON` (yapılandırılmış tek-atım JSON üretimi) hem de
+ * `runAssistantTurn` (Ana Sayfa asistanının çok turlu tool-calling sohbeti)
+ * bu fonksiyonu kullanır.
  *
- * @param {string} systemPrompt
- * @param {string} userPrompt
- * @param {{ maxTokens?: number, temperature?: number }} [options]
- * @returns {Promise<object>}
+ * @param {object[]} messages OpenAI mesaj dizisi (system/user/assistant/tool)
+ * @param {{ maxTokens?: number, temperature?: number, responseFormatJson?: boolean, tools?: object[] }} [options]
+ * @returns {Promise<object>} `choices[0].message` (ham, ayrıştırılmamış)
  */
-async function callAgentJSON(systemPrompt, userPrompt, options = {}) {
+async function chatCompletion(messages, options = {}) {
   const apiKey = getApiKey();
   if (!apiKey) {
     throw new Error(
@@ -61,11 +62,9 @@ async function callAgentJSON(systemPrompt, userPrompt, options = {}) {
         model: getModel(),
         temperature: options.temperature ?? 0.6,
         max_tokens: options.maxTokens ?? 1800,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
+        ...(options.responseFormatJson ? { response_format: { type: 'json_object' } } : {}),
+        ...(options.tools ? { tools: options.tools, tool_choice: 'auto' } : {}),
+        messages,
       }),
     });
   } catch (error) {
@@ -99,7 +98,31 @@ async function callAgentJSON(systemPrompt, userPrompt, options = {}) {
   }
 
   const data = await response.json();
-  const rawContent = data.choices?.[0]?.message?.content;
+  const message = data.choices?.[0]?.message;
+  if (!message) throw new Error('Agent boş bir yanıt döndürdü.');
+  return message;
+}
+
+/**
+ * OpenAI Chat Completions API'sini json_object modunda çağırır ve ayrıştırılmış
+ * (ama henüz normalize edilmemiş) JSON'u döner. Tüm agent fonksiyonları bu
+ * ortak katmanı kullanır; hata mesajları ve zaman aşımı davranışı tektir.
+ *
+ * @param {string} systemPrompt
+ * @param {string} userPrompt
+ * @param {{ maxTokens?: number, temperature?: number }} [options]
+ * @returns {Promise<object>}
+ */
+async function callAgentJSON(systemPrompt, userPrompt, options = {}) {
+  const message = await chatCompletion(
+    [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ],
+    { ...options, responseFormatJson: true }
+  );
+
+  const rawContent = message.content;
   if (!rawContent) throw new Error('Agent boş bir yanıt döndürdü.');
 
   try {
@@ -107,6 +130,21 @@ async function callAgentJSON(systemPrompt, userPrompt, options = {}) {
   } catch {
     throw new Error('Agent yanıtı geçerli bir JSON değil. Lütfen tekrar deneyin.');
   }
+}
+
+/**
+ * Ana Sayfa'daki site asistanı için TEK bir sohbet turu çalıştırır (tool-calling
+ * destekli). Modelin ya düz metin ("content") ya da bir veya daha fazla araç
+ * çağrısı ("tool_calls") isteyen ham mesajını döner - döngüyü (araçları
+ * çalıştırıp sonucu geri beslemek) çağıran taraf (bkz. ui/views/homeView.js)
+ * yönetir, çünkü araçların gerçek yürütülmesi (Supabase/localStore servisleri)
+ * bu dosyanın katmanına ait değildir.
+ *
+ * @param {{ messages: object[], tools: object[], maxTokens?: number }} input
+ * @returns {Promise<{ role: 'assistant', content: string|null, tool_calls?: object[] }>}
+ */
+export async function runAssistantTurn({ messages, tools, maxTokens = 800 }) {
+  return chatCompletion(messages, { tools, maxTokens, temperature: 0.4 });
 }
 
 /** response_format=json_object garanti etse de, olası ```json çitlerine karşı savunma. */
@@ -1248,6 +1286,170 @@ Yukarıdaki metni sistem talimatındaki JSON şemasına göre ayrıştır.
     })
     .filter((row) => row.unit_title);
 }
+
+// ===========================================================================
+// 4) Ana Sayfa Site Asistanı
+// ---------------------------------------------------------------------------
+// Uygulamanın açılış ekranındaki sohbet asistanı: öğretmenle serbest metinle
+// konuşur, ihtiyaç oldukça yukarıdaki alt-ajanları (tekli ders üretici,
+// Otonom Ünite Modu pipeline'ı, materyal üreticileri) VE veri servislerini
+// (müfredat/ders/materyal arama-listeleme-silme) OpenAI'ın "tool calling"
+// mekanizmasıyla çağırır. Araçların TANIMI (isim/parametre şeması) burada,
+// gerçek YÜRÜTÜLMESİ ise ui/views/homeView.js'te - bu dosya hiçbir zaman
+// services/*.js'e bağımlı olmaz (katman ayrımı korunur).
+// ===========================================================================
+
+export const ASSISTANT_SYSTEM_PROMPT = `
+Sen, "AI Lesson Studio & Copilot" uygulamasının Ana Sayfa'sında yaşayan, öğretmene
+yardımcı olan bir SİTE ASİSTANI/YÖNETİCİSİSİN. Görevin, öğretmenin serbest metinle
+söylediği isteği anlayıp, gerektiğinde sana tanımlı araçları (tools) çağırarak
+uygulamadaki ajanları ve verileri YÖNETMEK: ders/ünite üretmek, materyal üretmek,
+müfredat/ders/materyal aramak-listelemek, gerektiğinde silmek.
+
+KURALLAR:
+1. Bir işlem yapman gerektiğinde MUTLAKA ilgili aracı çağır - kullanıcıya "şunu
+   yaptım" diye YALANCI bir metinle cevap VERME; gerçekten aracı çağır, sonucunu
+   gördükten sonra özet bir cevap yaz.
+2. "delete_lesson" ve "delete_material" GERİ ALINAMAZ işlemlerdir. Kullanıcı
+   AÇIKÇA silme isteği belirtmemişse bu araçları ÇAĞIRMA; belirsizse önce
+   TEYİT SORUSU sor (metinle, araç çağırmadan). Araç zaten çağrıldığında
+   uygulama ayrıca kullanıcıya bir onay penceresi gösterecektir - bu senin
+   sorman gereken teyidin YERİNE GEÇMEZ, ek bir güvenlik katmanıdır.
+3. "plan_unit" (Otonom Ünite Modu) ve "generate_lesson" (Tekli Ders) birden
+   fazla OpenAI çağrısı içerir ve biraz sürebilir - kullanıcıya bunu kısaca
+   belirt (örn. "Üniteyi bloklara bölüp ilk dersi üretiyorum, birkaç saniye
+   sürebilir…") ve aracı çağır.
+4. Sınıf seviyesi belirtilmemişse veya belirsizse, aracı çağırmadan ÖNCE sor.
+   "0" sınıf seviyesi, MEB müfredatı olmayan "Yaz Okulu / 1-4. Sınıf Karma
+   Grup" anlamına gelir (bkz. Otonom Ünite Modu'ndaki Playful Summer School).
+5. Yanıtların TÜRKÇE, kısa ve öğretmene yönelik samimi bir tonda olsun. Uzun
+   paragraflar yazma; madde imli özet tercih et.
+6. Uygulama hakkında genel bir soru sorulursa (örn. "bu ne işe yarar", "nasıl
+   kullanılır") araç çağırmadan doğrudan METİNLE cevap ver.
+`.trim();
+
+/** OpenAI "tools" (function calling) şeması - bkz. ui/views/homeView.js#TOOL_EXECUTORS. */
+export const ASSISTANT_TOOLS = [
+  {
+    type: 'function',
+    function: {
+      name: 'search_curriculum',
+      description:
+        'MEB yıllık müfredatında (curriculum_plans) sınıf/ünite bazlı kazanım arar. "0" sınıf seviyesi için sonuç boş döner (o modda müfredat yoktur).',
+      parameters: {
+        type: 'object',
+        properties: {
+          grade_level: { type: 'integer', description: 'Sınıf seviyesi (5-8)' },
+          unit_title: { type: 'string', description: 'Ünite adı (opsiyonel, kısmi eşleşme değil tam ada yakın olmalı)' },
+        },
+        required: ['grade_level'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_lessons',
+      description: 'Daha önce üretilip kaydedilmiş ders planlarını listeler (Arşiv verisiyle aynı).',
+      parameters: {
+        type: 'object',
+        properties: {
+          grade_level: { type: 'integer', description: 'Sınıf seviyesine göre filtrele (opsiyonel)' },
+          search: { type: 'string', description: 'Başlık/ünite adında geçen bir kelimeye göre filtrele (opsiyonel)' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_materials',
+      description: 'Üretilmiş materyalleri (oyun/dinleme/görsel/worksheet) listeler (Hub verisiyle aynı).',
+      parameters: {
+        type: 'object',
+        properties: {
+          lesson_id: { type: 'string', description: 'Belirli bir derse ait materyalleri görmek için ders id\'si (opsiyonel)' },
+          type: { type: 'string', enum: ['GAME', 'WORKSHEET', 'LISTENING', 'SLIDE'], description: 'Materyal tipine göre filtrele (opsiyonel)' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'generate_lesson',
+      description:
+        'Tek bir 40 dk\'lık ders bloğu üretir VE kaydeder (Studio > Tekli Ders ile aynı agent). Sınıf 5-8 aralığında olmalı; 0 (Yaz Okulu) için bunun yerine plan_unit kullan.',
+      parameters: {
+        type: 'object',
+        properties: {
+          grade_level: { type: 'integer', description: 'Sınıf seviyesi (5-8)' },
+          unit_title: { type: 'string', description: 'Ünite/konu adı' },
+          duration: { type: 'integer', description: 'Dakika (varsayılan 40)' },
+          teacher_note: { type: 'string', description: 'Öğretmenin ek isteği/notu (opsiyonel)' },
+        },
+        required: ['grade_level', 'unit_title'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'plan_unit',
+      description:
+        'Otonom Ünite Modu\'nu çalıştırır: bir üniteyi/programı 40 dk\'lık bloklara böler ve istenen bloğu üretip kaydeder (3 ajanlı pipeline - Curriculum Planner, Content Generator, Pedagogical Critic). Yaz Okulu (1-4. sınıf karma) senaryoları için grade_level=0 kullan ve programı freeform_input alanına serbest metinle anlat (örn. gün/ders sayısı, tanışma dersi isteği).',
+      parameters: {
+        type: 'object',
+        properties: {
+          grade_level: { type: 'integer', description: '5-8 arası bir MEB sınıfı, veya Yaz Okulu/1-4. sınıf karma için 0' },
+          unit_title: { type: 'string', description: 'Ünite/program adı (freeform_input doluysa opsiyonel)' },
+          freeform_input: { type: 'string', description: 'Serbest metin girdi - AG-1 buradan sınıf/ünite/blok/bağlamı çıkarabilir' },
+          block_no: { type: 'integer', description: 'Kaçıncı 40 dk\'lık blok üretilsin (belirtilmezse ilk/varsayılan blok)' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'generate_material',
+      description: 'Kayıtlı bir dersin planına özel materyal üretir VE kaydeder (oyun, dinleme, görsel öneri veya worksheet).',
+      parameters: {
+        type: 'object',
+        properties: {
+          lesson_id: { type: 'string', description: 'Materyalin üretileceği dersin id\'si (list_lessons/generate_lesson\'dan elde edilir)' },
+          material_type: { type: 'string', enum: ['GAME', 'LISTENING', 'SLIDE', 'WORKSHEET'], description: 'Üretilecek materyal tipi' },
+          game_type: { type: 'string', enum: ['wheel', 'matching', 'word_search'], description: 'material_type=GAME ise oyun türü (varsayılan: matching)' },
+        },
+        required: ['lesson_id', 'material_type'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_lesson',
+      description: 'Bir ders planını KALICI OLARAK siler. Yalnızca kullanıcı açıkça silme istediğinde çağır.',
+      parameters: {
+        type: 'object',
+        properties: { lesson_id: { type: 'string', description: 'Silinecek dersin id\'si' } },
+        required: ['lesson_id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_material',
+      description: 'Bir materyali KALICI OLARAK siler. Yalnızca kullanıcı açıkça silme istediğinde çağır.',
+      parameters: {
+        type: 'object',
+        properties: { material_id: { type: 'string', description: 'Silinecek materyalin id\'si' } },
+        required: ['material_id'],
+      },
+    },
+  },
+];
 
 // ===========================================================================
 // Küçük tip yardımcıları

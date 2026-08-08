@@ -11,19 +11,21 @@ import { missingEnvKeys, config } from './config.js';
 import { openApiSettingsModal } from './ui/apiSettingsModal.js';
 import { hasApiKey, API_KEY_CHANGE_EVENT } from './services/apiKeyStore.js';
 
+import * as homeView from './ui/views/homeView.js';
 import * as curriculumView from './ui/views/curriculumView.js';
 import * as studioView from './ui/views/studioView.js';
 import * as archiveView from './ui/views/archiveView.js';
 import * as hubView from './ui/views/hubView.js';
 
 const VIEWS = {
+  home: homeView,
   curriculum: curriculumView,
   studio: studioView,
   archive: archiveView,
   hub: hubView,
 };
 
-const DEFAULT_VIEW = 'curriculum';
+const DEFAULT_VIEW = 'home';
 
 function currentViewName() {
   const name = location.hash.replace(/^#\/?/, '');
