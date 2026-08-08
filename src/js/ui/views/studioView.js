@@ -15,7 +15,7 @@ import { renderLessonCardHTML } from '../lessonCard.js';
 import {
   openGameGeneratorModal,
   openListeningGeneratorModal,
-  openVisualGeneratorModal,
+  openSlidePresentationModal,
   openWorksheetGeneratorModal,
 } from '../materialGeneratorModal.js';
 import { mountAutonomousUnitPanel } from '../autonomousUnitPanel.js';
@@ -185,7 +185,7 @@ export async function render(root) {
       openListeningGeneratorModal(lastPlan, lastMeta, () => lastSavedLessonId)
     );
     qs('#btn-gen-visual', outputContainer).addEventListener('click', () =>
-      openVisualGeneratorModal(lastPlan, lastMeta, () => lastSavedLessonId)
+      openSlidePresentationModal(lastPlan, lastMeta, () => lastSavedLessonId)
     );
     qs('#btn-gen-worksheet', outputContainer).addEventListener('click', () =>
       openWorksheetGeneratorModal(lastPlan, lastMeta, () => lastSavedLessonId)

@@ -23,7 +23,7 @@ import { renderLessonCardHTML } from './lessonCard.js';
 import {
   openGameGeneratorModal,
   openListeningGeneratorModal,
-  openVisualGeneratorModal,
+  openSlidePresentationModal,
   openWorksheetGeneratorModal,
 } from './materialGeneratorModal.js';
 import * as curriculum from '../services/curriculumService.js';
@@ -355,7 +355,7 @@ export function mountAutonomousUnitPanel(root) {
     qs('#btn-gen-listening', cardEl).addEventListener('click', () =>
       openListeningGeneratorModal(plan, meta, getLessonId)
     );
-    qs('#btn-gen-visual', cardEl).addEventListener('click', () => openVisualGeneratorModal(plan, meta, getLessonId));
+    qs('#btn-gen-visual', cardEl).addEventListener('click', () => openSlidePresentationModal(plan, meta, getLessonId));
     qs('#btn-gen-worksheet', cardEl).addEventListener('click', () =>
       openWorksheetGeneratorModal(plan, meta, getLessonId)
     );

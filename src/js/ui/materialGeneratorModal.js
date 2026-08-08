@@ -1,15 +1,20 @@
 /**
  * materialGeneratorModal.js
  * ---------------------------------------------------------------------------
- * Ders planı kartındaki 3 materyal üretim butonu (🎮 oyun / 🎧 dinleme /
- * 📺 görsel öneri) için paylaşılan modal. Her üretici kendi içeriğini
- * render eder; ortak olan modal iskeleti, "materials" tablosuna kaydetme ve
- * JSON dışa aktarma burada toplanır.
+ * Ders planı kartındaki 4 materyal üretim butonu (🎮 oyun / 🎧 dinleme /
+ * 🖼️ ders sunumu / 📝 worksheet) için paylaşılan modal. Her üretici kendi
+ * içeriğini render eder; ortak olan modal iskeleti, "materials" tablosuna
+ * kaydetme ve JSON dışa aktarma burada toplanır.
  *
- * GÜVENLİK: Agent'ın ürettiği oyun kodu (HTML/JS), `allow-same-origin`
+ * GÜVENLİK: Agent'ın ürettiği oyun/sunum kodu (HTML/JS), `allow-same-origin`
  * OLMADAN yalnızca `sandbox="allow-scripts"` ile bir iframe'de çalıştırılır.
  * Bu, üretilen kodu opak (unique) bir origin'e hapseder; ana sayfanın
  * localStorage'ına (OpenAI anahtarı dahil) veya DOM'una erişemez.
+ *
+ * MATERYAL DENETÇİSİ: game/worksheet/slide üreticilerinin her biri, agentEngine.js
+ * içinde deterministik (LLM'siz) bir doğrulama + en fazla 3 denemelik otomatik
+ * yeniden üretim döngüsünden geçer (bkz. validateGameHtml/validateSlideHtml/
+ * generateWorksheet). Sonuç, `qaBadgeHTML` ile küçük bir rozet olarak gösterilir.
  */
 
 import { qs, esc, toast } from './dom.js';
@@ -17,7 +22,7 @@ import { downloadJSON, slugify } from '../utils/download.js';
 import {
   generateGameCode,
   generateListeningMaterial,
-  generateVisualSuggestions,
+  generateSlidePresentation,
   generateWorksheet,
   GAME_TYPE_LABELS,
 } from '../agentEngine.js';
@@ -136,6 +141,7 @@ export function openGameGeneratorModal(plan, meta, getLessonId) {
           <span class="pill pill--accent">${esc(GAME_TYPE_LABELS[game.game_type] || game.game_type)}</span>
           <span class="muted">${esc(game.title)}</span>
         </div>
+        ${qaBadgeHTML(game.qa)}
         <div class="game-preview">
           <iframe sandbox="allow-scripts" srcdoc="${esc(game.html)}" title="Oyun önizleme"></iframe>
         </div>
@@ -218,7 +224,7 @@ export function openListeningGeneratorModal(plan, meta, getLessonId) {
 }
 
 // ===========================================================================
-// 📺 Görsel & Materyal Önerisi
+// 🖼️ Ders Sunumu (Slayt Gösterisi) Üret
 // ===========================================================================
 
 /**
@@ -226,16 +232,21 @@ export function openListeningGeneratorModal(plan, meta, getLessonId) {
  * @param {{ gradeLevel: number, unitTitle: string, duration: number }} meta
  * @param {() => string|null} getLessonId
  */
-export function openVisualGeneratorModal(plan, meta, getLessonId) {
-  const { body, isStale } = openModal('📺 Görsel & Materyal Önerisi');
+export function openSlidePresentationModal(plan, meta, getLessonId) {
+  const { body, isStale } = openModal('🖼️ Ders Sunumu Üret');
   runGeneration();
 
   async function runGeneration() {
-    body.innerHTML = loadingHTML('Görsel/materyal önerileri hazırlanıyor…');
+    body.innerHTML = loadingHTML('Görsel slayt sunumu üretiliyor… (biraz uzun sürebilir)');
     try {
-      const suggestions = await generateVisualSuggestions({ plan, gradeLevel: meta.gradeLevel });
+      const slides = await generateSlidePresentation({ plan, gradeLevel: meta.gradeLevel });
       if (isStale()) return;
-      renderResult(suggestions);
+      if (!slides.html) {
+        body.innerHTML = errorHTML('Agent sunum kodu üretmedi. Lütfen tekrar deneyin.');
+        qs('#material-gen-retry', body).addEventListener('click', runGeneration);
+        return;
+      }
+      renderResult(slides);
     } catch (error) {
       if (isStale()) return;
       console.error(error);
@@ -244,44 +255,43 @@ export function openVisualGeneratorModal(plan, meta, getLessonId) {
     }
   }
 
-  function renderResult(suggestions) {
+  function renderResult(slides) {
     body.innerHTML = `
       <div class="stack">
-        <div class="field">
-          <span class="field__label">🔍 Görsel Arama Sorguları</span>
-          <div class="row">
-            ${suggestions.search_queries
-              .map(
-                (query) => `
-              <a class="pill pill--primary" href="https://www.google.com/search?tbm=isch&q=${encodeURIComponent(query)}"
-                 target="_blank" rel="noopener noreferrer">${esc(query)} ↗</a>`
-              )
-              .join('')}
-          </div>
+        <div class="row">
+          <span class="pill pill--accent">${esc(slides.slide_count)} slayt</span>
+          <span class="muted">${esc(slides.title)}</span>
         </div>
-
-        <div class="field">
-          <span class="field__label">🖍️ Tahta Etkinliği Önerileri</span>
-          <ul class="timeline-step__list">
-            ${suggestions.board_activities.map((activity) => `<li>${esc(activity)}</li>`).join('')}
-          </ul>
+        ${qaBadgeHTML(slides.qa)}
+        <div class="game-preview">
+          <iframe sandbox="allow-scripts" srcdoc="${esc(slides.html)}" title="Sunum önizleme"></iframe>
         </div>
-
         <div class="form-actions">
-          <button class="btn" type="button" id="visual-gen-retry">🔁 Yeniden Üret</button>
-          <button class="btn btn--primary" type="button" id="visual-gen-save">💾 Materyale Kaydet</button>
-          <button class="btn" type="button" id="visual-gen-export">⬇️ JSON Dışa Aktar</button>
+          <button class="btn" type="button" id="slide-gen-retry">🔁 Yeniden Üret</button>
+          <button class="btn" type="button" id="slide-gen-present">🖥️ Tam Ekran Sun</button>
+          <button class="btn btn--primary" type="button" id="slide-gen-save">💾 Materyale Kaydet</button>
+          <button class="btn" type="button" id="slide-gen-export">⬇️ JSON Dışa Aktar</button>
         </div>
       </div>`;
 
-    qs('#visual-gen-retry', body).addEventListener('click', runGeneration);
-    qs('#visual-gen-save', body).addEventListener('click', (event) =>
-      handleSaveMaterial(event.target, 'SLIDE', suggestions, getLessonId)
+    qs('#slide-gen-retry', body).addEventListener('click', runGeneration);
+    qs('#slide-gen-present', body).addEventListener('click', () => presentSlides(slides));
+    qs('#slide-gen-save', body).addEventListener('click', (event) =>
+      handleSaveMaterial(event.target, 'SLIDE', slides, getLessonId)
     );
-    qs('#visual-gen-export', body).addEventListener('click', () =>
-      downloadJSON(suggestions, `gorsel-oneri-${slugify(plan.title)}.json`)
+    qs('#slide-gen-export', body).addEventListener('click', () =>
+      downloadJSON(slides, `sunum-${slugify(plan.title)}.json`)
     );
   }
+}
+
+/** Sunumu, sınıfta akıllı tahtada kullanılmak üzere yeni bir sekmede tam ekran açar. */
+function presentSlides(slides) {
+  const win = window.open('', '_blank');
+  if (!win) return;
+  win.document.open();
+  win.document.write(slides.html);
+  win.document.close();
 }
 
 // ===========================================================================
@@ -314,6 +324,7 @@ export function openWorksheetGeneratorModal(plan, meta, getLessonId) {
   function renderResult(worksheet) {
     body.innerHTML = `
       <div class="stack">
+        ${qaBadgeHTML(worksheet.qa)}
         <div class="worksheet-preview">
           <h3 class="worksheet-preview__title">${esc(worksheet.title)}</h3>
           ${
@@ -444,6 +455,24 @@ async function handleSaveMaterial(button, type, content, getLessonId) {
     button.disabled = false;
     button.textContent = originalText;
   }
+}
+
+/**
+ * Deterministik Materyal Denetçisi (bkz. agentEngine.js validateGameHtml/
+ * validateSlideHtml/generateWorksheet) sonucunu küçük bir rozet olarak gösterir.
+ * `qa` olmayan (eski) materyaller için hiçbir şey render etmez.
+ * @param {{ passed: boolean, attempts: number, problems: string[] }|undefined} qa
+ */
+function qaBadgeHTML(qa) {
+  if (!qa) return '';
+  if (qa.passed) {
+    return `<div class="alert alert--ok"><span class="alert__icon">✅</span><span>Materyal Denetçisi kontrolünden geçti${
+      qa.attempts > 1 ? ` (${qa.attempts}. denemede)` : ''
+    }.</span></div>`;
+  }
+  return `<div class="alert alert--warn"><span class="alert__icon">⚠️</span><span>Materyal Denetçisi ${qa.attempts} denemeden sonra hâlâ şu sorun(lar)ı işaretledi, lütfen önizlemeyi elle kontrol edin: ${esc(
+    qa.problems.join(' ')
+  )}</span></div>`;
 }
 
 function loadingHTML(message) {
