@@ -1048,6 +1048,72 @@ KURALLAR:
 `.trim();
 
 /**
+ * Bir oyunun HTML/CSS/JS'ini, dağıtılmadan önce DETERMİNİSTİK (LLM'siz, dolayısıyla
+ * ucuz ve güvenilir) kurallarla denetler. Bu, geçmişte gerçekten üretilmiş 2 hatanın
+ * (eşleştirme kartlarının başlangıçta CSS ile görünmez/tıklanamaz kalması; çarkın hiç
+ * dönmeden sadece metin değiştirmesi) BİR DAHA sessizce prodüksiyona sızmaması için
+ * var - AG-3'ün ders planları için yaptığı denetimin materyal üretimindeki karşılığı.
+ * @param {string} html
+ * @param {string} gameType
+ * @returns {{ ok: boolean, problems: string[] }}
+ */
+function validateGameHtml(html, gameType) {
+  const problems = [];
+  const styleBlocks = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)]
+    .map((m) => m[1])
+    .join('\n');
+
+  const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+  let match;
+  while ((match = ruleRe.exec(styleBlocks))) {
+    const selector = match[1].trim();
+    const declarations = match[2];
+    const hidesElement = /(visibility\s*:\s*hidden|display\s*:\s*none|opacity\s*:\s*0(?![.\d]))/i.test(
+      declarations
+    );
+    if (!hidesElement) continue;
+
+    // Bir "durum" (state) sınıfı (örn. .matched, :hover, .hidden) ise başlangıçta
+    // gizli olması BEKLENEN/DOĞRU bir davranıştır - sorun DEĞİL. Ama tıklanabilir
+    // görünen TEMEL bir kart/öğe sınıfıysa (durum belirteci olmadan), bu geçmişte
+    // olduğu gibi "hiçbir şey tıklanamıyor" hatasıdır.
+    const looksLikeBaseInteractiveSelector =
+      /\.(card|tile|item|option|word|piece|cell|choice|letter|btn|button|box|slice)\b/i.test(selector) &&
+      !/(:hover|:active|:focus|\.hidden\b|\.matched\b|\.wrong\b|\.correct\b|\.found\b|\.selected\b|\.disabled\b|\.win\b|\.done\b|\.flipped\b)/i.test(
+        selector
+      );
+    if (looksLikeBaseInteractiveSelector) {
+      problems.push(
+        `CSS kuralı "${selector.slice(0, 60)}" tıklanması gereken bir öğeyi (kart/buton) BAŞLANGIÇTAN İTİBAREN görünmez veya tıklanamaz yapıyor (visibility:hidden / display:none / opacity:0). Sayfa ilk açıldığında TÜM tıklanabilir öğeler görünür ve tıklanabilir olmalı - bu geçmişte gerçekten yaşanmış, oyunu tamamen kıran bir hatadır.`
+      );
+    }
+  }
+
+  if (gameType === 'wheel') {
+    if (!/conic-gradient/i.test(html)) {
+      problems.push(
+        'Çark için CSS "conic-gradient" ile renkli dilim deseni bulunamadı - çark muhtemelen renksiz/dilimsiz düz bir daire olarak kalmış.'
+      );
+    }
+    if (!/rotate\s*\(/i.test(html)) {
+      problems.push(
+        'Çevirme animasyonu için "rotate(...)" transform değeri bulunamadı - çark muhtemelen GERÇEKTEN dönmüyor, yalnızca içindeki metni değiştiriyor.'
+      );
+    }
+  }
+
+  if (gameType === 'word_search') {
+    if (!/<table|display\s*:\s*(inline-)?grid/i.test(html)) {
+      problems.push(
+        'Harflerden oluşan bir ızgara (HTML table veya CSS grid) yapısı bulunamadı.'
+      );
+    }
+  }
+
+  return { ok: problems.length === 0, problems };
+}
+
+/**
  * @typedef {Object} GameGenInput
  * @property {object} plan normalizePlan() çıktısı
  * @property {number} gradeLevel
@@ -1056,32 +1122,59 @@ KURALLAR:
 
 /**
  * Hedef kelimelerden akıllı tahtada oynanabilir tek dosyalık HTML5 oyun üretir.
+ * Üretilen kod `validateGameHtml` ile deterministik olarak denetlenir; sorun
+ * bulunursa TESPİT EDİLEN SOMUT sorun modele geri beslenerek en fazla 3 denemeye
+ * kadar yeniden üretilir (bkz. dosya başındaki not - bu, AG-3'ün ders planı
+ * denetimiyle aynı "self-correction" fikrinin materyal üretimine uygulanmış hali).
  * @param {GameGenInput} input
- * @returns {Promise<{ game_type: string, title: string, html: string }>}
+ * @returns {Promise<{ game_type: string, title: string, html: string, qa: { passed: boolean, attempts: number, problems: string[] } }>}
  */
 export async function generateGameCode({ plan, gradeLevel, gameType }) {
-  const userPrompt = `
+  const MAX_ATTEMPTS = 3;
+  let result = null;
+  let lastProblems = [];
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    const revisionBlock = lastProblems.length
+      ? `\nÖNCEKİ DENEMEDE TESPİT EDİLEN SOMUT SORUNLAR (bunları MUTLAKA düzelt, aynı hatayı tekrarlama):\n${lastProblems
+          .map((p) => `- ${p}`)
+          .join('\n')}\n`
+      : '';
+
+    const userPrompt = `
 ${lessonContextBlock(plan, gradeLevel)}
 
 İSTENEN OYUN TÜRÜ: "${gameType}" - ${GAME_TYPE_DESCRIPTIONS[gameType] || gameType}
 
 BU OYUN TÜRÜ İÇİN ZORUNLU MEKANİK:
 ${GAME_TYPE_SPECS[gameType] || '- Belirtilen oyun türüne uygun, tamamen çalışan bir mekanik tasarla.'}
-
+${revisionBlock}
 Yukarıdaki hedef kelimeleri kullanarak, sistem talimatındaki JSON şemasına birebir
 uyan, tek dosyalık, çalışır bir HTML5 oyunu üret. "game_type" alanına "${gameType}" yaz.
-  `.trim();
+    `.trim();
 
-  const raw = await callAgentJSON(GAME_SYSTEM_PROMPT, userPrompt, {
-    maxTokens: 3500,
-    temperature: 0.7,
-  });
+    const raw = await callAgentJSON(GAME_SYSTEM_PROMPT, userPrompt, {
+      maxTokens: 3500,
+      temperature: 0.7,
+    });
 
-  return {
-    game_type: str(raw.game_type) || gameType,
-    title: str(raw.title) || `${plan.title} - Oyun`,
-    html: str(raw.html),
-  };
+    result = {
+      game_type: str(raw.game_type) || gameType,
+      title: str(raw.title) || `${plan.title} - Oyun`,
+      html: str(raw.html),
+    };
+
+    if (!result.html) {
+      lastProblems = ['Agent "html" alanını boş döndürdü.'];
+      continue;
+    }
+
+    const { ok, problems } = validateGameHtml(result.html, gameType);
+    if (ok) return { ...result, qa: { passed: true, attempts: attempt, problems: [] } };
+    lastProblems = problems;
+  }
+
+  return { ...result, qa: { passed: false, attempts: MAX_ATTEMPTS, problems: lastProblems } };
 }
 
 const LISTENING_SYSTEM_PROMPT = `
@@ -1133,49 +1226,143 @@ Yukarıdaki dilbilgisi noktası ve hedef kelimelere uygun, sistem talimatındaki
   };
 }
 
-const VISUAL_SYSTEM_PROMPT = `
-Sen, İngilizce öğretmenlerine ders konusuna özel görsel materyal ve tahta etkinliği
-öneren bir pedagojik danışman ajanısın.
+const SLIDE_SYSTEM_PROMPT = `
+Sen, İngilizce öğretmenleri için akıllı tahtada gösterilecek, estetik ve görsel
+derinliği olan TEK DOSYALIK HTML5 ders sunumları (slayt gösterisi) hazırlayan bir
+tasarım ajanısın.
+
+ÖNCEKİ SÜRÜM NEDEN YETERSİZDİ: Bu görev eskiden yalnızca "resim arama sorgusu +
+tahta etkinliği önerisi" listesi üretiyordu - bu GERÇEK bir sunum DEĞİLDİ, öğretmen
+kendi görsellerini bulup ayrıca hazırlamak zorunda kalıyordu. Artık kendi kendine
+yeten, görsel olarak zengin, GERÇEKTEN kullanılabilir bir slayt gösterisi üretiyorsun.
 
 KURALLAR:
-1. SADECE geçerli JSON döndür: {"search_queries": string[], "board_activities": string[]}
+1. SADECE geçerli JSON döndür: {"title": string, "slide_count": number, "html": string}
    Açıklama, markdown kod bloğu, ek metin YOK.
-2. "search_queries" dizisinde 4-6 adet, öğretmenin görsel/flashcard/poster aramak için
-   kullanabileceği KISA arama sorgusu olsun (İngilizce, Google Görseller'de iyi sonuç
-   verecek somut ifadeler; örn: "curly hair flashcards for kids").
-3. "board_activities" dizisinde 3-5 adet, akıllı tahtada veya sınıf tahtasında hızlıca
-   uygulanabilecek somut etkinlik önerisi olsun (TÜRKÇE, kısa madde imli yönergeler
-   halinde; örn: "Tahtaya 4 kişilik bir aile çizip özelliklerini birlikte betimleyin").
+2. "html" alanı TEK BAŞINA ÇALIŞAN, dış bağımlılığı olmayan TAM bir HTML belgesi
+   olmalı: <!DOCTYPE html> ile başlar, <style> ve <script> dahil TÜM kod aynı
+   dosyada olur. Hiçbir CDN, harici script, harici font veya harici resim YÜKLENMEZ
+   (emoji kullan, gerçek resim dosyası YOK).
+3. ZORUNLU SLAYT YAPISI - her biri ayrı, tam ekran bir <section class="slide">:
+   a) TAM OLARAK 1 BAŞLIK SLAYTI: ders başlığını büyük, renkli, emoji'li şekilde
+      göster; altında hedef kelime sayısı gibi kısa bir alt başlık olabilir.
+   b) HER hedef kelime için AYRI BİR SLAYT (kelime sayısı kadar slayt): kelimeyi
+      ÇOK BÜYÜK fontla (en az 64px), yanında/üstünde o kelimeye uygun BÜYÜK bir
+      emoji, altında basit bir örnek cümle (İngilizce) ve o cümlenin Türkçe
+      karşılığı gösterilmeli. Sayfa boş/yarım hissettirmemeli.
+   c) EĞER dilbilgisi noktası (grammar_point) doluysa: o kalıbı büyük punto ve
+      örnek cümlelerle gösteren 1 EK slayt ekle. Boşsa bu slaytı hiç ekleme.
+   d) TAM OLARAK 1 KAPANIŞ/ETKİNLİK SLAYTI: dersin ana etkinliğine geçişi
+      duyuran, görsel olarak zengin bir slayt (örn. "Şimdi sıra sizde! 🎉").
+   "slide_count" alanına toplam slayt sayısını yaz - bu sayı EN AZ (hedef kelime
+   sayısı + 2) olmalıdır (başlık + kapanış + her kelime için 1).
+4. GÖRSEL TASARIM ZORUNLU (düz beyaz sayfada sade siyah yazı KABUL EDİLMEZ):
+   - Her slaytın CSS "gradient" (linear-gradient veya radial-gradient) arkaplanı
+     olsun; slayt türüne göre farklı, canlı ama göz yormayan bir renk paleti kullan.
+   - Akıllı tahtadan uzaktan okunabilecek BÜYÜK tipografi (kelime slaytlarında
+     kelimenin font-size'ı en az 64px, başlık slaytında en az 48px olmalı).
+   - Kart/gölge (box-shadow), yuvarlatılmış köşeler (border-radius), emoji ve
+     basit dekoratif şekillerle (örn. arka planda soluk büyük bir daire/blob)
+     sayfayı görsel olarak ZENGİNLEŞTİR.
+   - Alt kısımda hangi slaytta olunduğunu gösteren küçük noktalar (progress dots -
+     aktif nokta farklı renk/büyüklükte).
+5. GEZİNME: "◀ Geri" ve "İleri ▶" butonları OLMALI, AYRICA klavye ok tuşlarıyla
+   (keydown olayında "ArrowRight" ve "ArrowLeft" kontrolü) gezinme desteklenmeli.
+   Aktif slayt bir CSS class (örn. ".slide.active") ile gösterilir/diğerleri
+   gizlenir - BU, GAME kurallarındaki "başlangıçta hiçbir öğe gizli olamaz"
+   kısıtından FARKLIDIR: burada yalnızca 1 slaytın aktif/görünür olması TASARIM
+   GEREĞİDİR, kusur DEĞİLDİR. Geçiş, yumuşak bir CSS transition (opacity ve/veya
+   transform ile fade/slide efekti) içermeli - ani, animasyonsuz geçiş YETERSİZDİR.
+6. Vanilla JavaScript kullan (React/jQuery/hiçbir kütüphane YOK). Kod kısa,
+   sözdizimi HATASIZ ve tarayıcıda doğrudan çalışır olmalı.
+7. "html" string'i JSON içine gömülürken çift tırnak, satır sonu ve ters bölü gibi
+   karakterler JSON kaçış kurallarına (\\", \\n, \\\\) uygun şekilde kaçışlanmalı.
 `.trim();
 
 /**
- * @typedef {Object} VisualGenInput
- * @property {object} plan
+ * Bir slayt sunumunun HTML'ini, dağıtılmadan önce DETERMİNİSTİK kurallarla
+ * denetler: yeterli slayt sayısı (görsel derinlik), gradient kullanımı (estetik
+ * zenginlik) ve klavye gezinmesi var mı - "5 arama sorgusu" gibi yetersiz,
+ * derinliksiz bir çıktının BİR DAHA prodüksiyona sızmaması için.
+ * @param {string} html
+ * @param {number} expectedMinSlides
+ * @returns {{ ok: boolean, problems: string[] }}
+ */
+function validateSlideHtml(html, expectedMinSlides) {
+  const problems = [];
+  const slideMatches = html.match(/class\s*=\s*"[^"]*\bslide\b[^"]*"/gi) || [];
+  if (slideMatches.length < expectedMinSlides) {
+    problems.push(
+      `En az ${expectedMinSlides} slayt beklenirken HTML içinde yalnızca ${slideMatches.length} "slide" öğesi bulundu - sunum, her hedef kelime + başlık + kapanış için ayrı bir slayt İÇERMİYOR, yeterince derin değil.`
+    );
+  }
+  if (!/gradient/i.test(html)) {
+    problems.push(
+      'CSS "gradient" (linear-gradient/radial-gradient) kullanımı bulunamadı - sunum görsel olarak sade/düz kalmış olabilir, estetik zenginlik eksik.'
+    );
+  }
+  if (!/ArrowRight/.test(html) || !/ArrowLeft/.test(html)) {
+    problems.push('Klavye ok tuşlarıyla (ArrowRight/ArrowLeft) slayt gezinmesi bulunamadı.');
+  }
+  return { ok: problems.length === 0, problems };
+}
+
+/**
+ * @typedef {Object} SlideGenInput
+ * @property {object} plan normalizePlan() çıktısı
  * @property {number} gradeLevel
  */
 
 /**
- * Ders konusuna özel görsel arama sorguları ve tahta etkinlik önerileri üretir.
- * @param {VisualGenInput} input
- * @returns {Promise<{ search_queries: string[], board_activities: string[] }>}
+ * Ders planına özel, akıllı tahtada doğrudan açılıp sunulabilecek, görsel olarak
+ * zengin bir HTML5 slayt gösterisi üretir. `validateSlideHtml` ile deterministik
+ * derinlik/estetik denetiminden geçirilir; yetersiz kalırsa en fazla 3 denemeye
+ * kadar somut geri bildirimle yeniden üretilir.
+ * @param {SlideGenInput} input
+ * @returns {Promise<{ title: string, slide_count: number, html: string, qa: { passed: boolean, attempts: number, problems: string[] } }>}
  */
-export async function generateVisualSuggestions({ plan, gradeLevel }) {
-  const userPrompt = `
+export async function generateSlidePresentation({ plan, gradeLevel }) {
+  const MAX_ATTEMPTS = 3;
+  const vocabCount = plan.presentation.target_vocab.length || 3;
+  const expectedMinSlides = vocabCount + 2; // başlık + kapanış + kelime başına 1
+  const maxTokens = Math.min(6000, 1800 + expectedMinSlides * 350);
+
+  let result = null;
+  let lastProblems = [];
+
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    const revisionBlock = lastProblems.length
+      ? `\nÖNCEKİ DENEMEDE TESPİT EDİLEN SOMUT SORUNLAR (bunları MUTLAKA düzelt):\n${lastProblems
+          .map((p) => `- ${p}`)
+          .join('\n')}\n`
+      : '';
+
+    const userPrompt = `
 ${lessonContextBlock(plan, gradeLevel)}
+${revisionBlock}
+Yukarıdaki derse özel, sistem talimatındaki JSON şemasına birebir uyan, görsel
+olarak zengin bir HTML5 slayt gösterisi üret. En az ${expectedMinSlides} slayt olsun.
+    `.trim();
 
-Yukarıdaki derse özel, sistem talimatındaki JSON şemasına birebir uyan görsel arama
-sorguları ve tahta etkinlik önerileri üret.
-  `.trim();
+    const raw = await callAgentJSON(SLIDE_SYSTEM_PROMPT, userPrompt, { maxTokens, temperature: 0.7 });
 
-  const raw = await callAgentJSON(VISUAL_SYSTEM_PROMPT, userPrompt, {
-    maxTokens: 700,
-    temperature: 0.7,
-  });
+    result = {
+      title: str(raw.title) || `${plan.title} - Sunum`,
+      slide_count: Number.isFinite(Number(raw.slide_count)) ? Math.round(Number(raw.slide_count)) : 0,
+      html: str(raw.html),
+    };
 
-  return {
-    search_queries: arr(raw.search_queries),
-    board_activities: arr(raw.board_activities),
-  };
+    if (!result.html) {
+      lastProblems = ['Agent "html" alanını boş döndürdü.'];
+      continue;
+    }
+
+    const { ok, problems } = validateSlideHtml(result.html, expectedMinSlides);
+    if (ok) return { ...result, qa: { passed: true, attempts: attempt, problems: [] } };
+    lastProblems = problems;
+  }
+
+  return { ...result, qa: { passed: false, attempts: MAX_ATTEMPTS, problems: lastProblems } };
 }
 
 const WORKSHEET_SYSTEM_PROMPT = `
@@ -1222,8 +1409,18 @@ KURALLAR:
    uygun TEK cümlelik bir yönerge olsun (küçük sınıflar için basit, büyük renkli
    dille) - yukarıdaki kısıtlamaya uygun bir görev tarif etmeli (örn. "Boşlukları
    doldur ve emoji ile eşleştir! ✏️" - "çizgiyle eşleştir" veya "boya" DEĞİL).
-4. "sections" dizisinde 1 ila 3 arası bölüm olsun; her bölümün TÜM maddeleri
-   yukarıdaki İYİ ÖRNEKLER kalıbında, tek satırda tamamlanabilir olmalı.
+4. DERİNLİK/YOĞUNLUK ZORUNLU: "sections" dizisinde 2 ila 4 arası bölüm olsun VE
+   TÜM bölümlerdeki maddelerin (items) TOPLAM sayısı EN AZ 12, idealde 14-18
+   olmalı. Bu, kağıdın gerçekten bir A4 sayfasını dolduracak, öğrenciyi en az
+   10-15 dakika meşgul edecek yoğunlukta olması için ZORUNLUDUR - 3-6 maddelik
+   kısa bir liste ASLA yeterli değildir ve KABUL EDİLMEZ. Hedef kelime sayısı
+   azsa bile (örn. 3-4 kelime), aynı kelimeleri farklı görev tiplerinde
+   (boşluk doldurma, seçenekli, doğru/yanlış, eşleştirme-tek-satır, basit
+   bulmaca) TEKRAR kullanarak yoğunluğu doldur - kelimeleri tekrar tekrar
+   pratik ettirmek zaten pedagojik olarak DOĞRUdur, madde sayısını azaltma
+   sebebi DEĞİLDİR.
+   Her bölümün TÜM maddeleri yukarıdaki İYİ ÖRNEKLER kalıbında, tek satırda
+   tamamlanabilir olmalı.
 5. Küçük yaş grupları (1-4. sınıf / karma) için dilbilgisi terimi kullanma; büyük,
    net, tek satırlık maddeler yaz. Sınıf seviyesi 5 ve üzerindeyse biraz daha
    yazı-ağırlıklı olabilir ama yine akıllı tahta/kağıt için KISA ve net kal.
@@ -1235,6 +1432,34 @@ KURALLAR:
    öğrencinin anlayacağı sadelikte olabilir (küçük sınıflarda Türkçe yönerge + İngilizce
    içerik karışık kullanılabilir).
 `.trim();
+
+/** Bir sayfayı gerçekten dolduracak minimum toplam madde sayısı (bkz. kural 4). */
+const WORKSHEET_MIN_ITEMS = 12;
+
+/** Kağıtta fiziksel karşılığı olmayan, önceki bir üretim hatasında görülen kalıplar. */
+const WORKSHEET_BANNED_PATTERNS = [
+  /draw a line/i,
+  /\bcolor the\b/i,
+  /look at the picture/i,
+  /cut out/i,
+  /\bpaste\b/i,
+  /çizgiyle eşleştir/i,
+  /resmi boya/i,
+  /resme bak/i,
+  /resmi kes/i,
+];
+
+function countWorksheetItems(worksheet) {
+  return worksheet.sections.reduce((sum, section) => sum + section.items.length, 0);
+}
+
+function findWorksheetBannedPhrases(worksheet) {
+  const haystack = [
+    worksheet.student_instructions,
+    ...worksheet.sections.flatMap((s) => [s.instructions, ...s.items]),
+  ].join(' \n ');
+  return WORKSHEET_BANNED_PATTERNS.filter((pattern) => pattern.test(haystack)).map((p) => p.source);
+}
 
 /**
  * @typedef {Object} WorksheetSection
@@ -1251,39 +1476,73 @@ KURALLAR:
 
 /**
  * Ders planına özel, bastırılıp dağıtılabilir bir çalışma kağıdı (worksheet) üretir.
+ * Deterministik olarak toplam madde sayısını (bir sayfayı gerçekten doldurup
+ * doldurmadığını) ve kağıtta karşılığı olmayan yönerge kalıplarını denetler; sorun
+ * varsa somut geri bildirimle en fazla 3 denemeye kadar yeniden üretir.
  * @param {WorksheetGenInput} input
- * @returns {Promise<{ title: string, student_instructions: string, sections: WorksheetSection[], answer_key: string[] }>}
+ * @returns {Promise<{ title: string, student_instructions: string, sections: WorksheetSection[], answer_key: string[], qa: { passed: boolean, attempts: number, problems: string[] } }>}
  */
 export async function generateWorksheet({ plan, gradeLevel }) {
-  const userPrompt = `
-${lessonContextBlock(plan, gradeLevel)}
+  const MAX_ATTEMPTS = 3;
+  let result = null;
+  let lastProblems = [];
 
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    const revisionBlock = lastProblems.length
+      ? `\nÖNCEKİ DENEMEDE TESPİT EDİLEN SOMUT SORUNLAR (bunları MUTLAKA düzelt):\n${lastProblems
+          .map((p) => `- ${p}`)
+          .join('\n')}\n`
+      : '';
+
+    const userPrompt = `
+${lessonContextBlock(plan, gradeLevel)}
+${revisionBlock}
 Yukarıdaki derse özel, sistem talimatındaki JSON şemasına birebir uyan, bastırılıp
 dağıtılabilir tek sayfalık bir çalışma kağıdı üret.
-  `.trim();
+    `.trim();
 
-  const raw = await callAgentJSON(WORKSHEET_SYSTEM_PROMPT, userPrompt, {
-    maxTokens: 1400,
-    temperature: 0.6,
-  });
+    const raw = await callAgentJSON(WORKSHEET_SYSTEM_PROMPT, userPrompt, {
+      maxTokens: 2200,
+      temperature: 0.6,
+    });
 
-  const sections = Array.isArray(raw.sections)
-    ? raw.sections.map((section) => {
-        const s = obj(section);
-        return {
-          heading: str(s.heading),
-          instructions: str(s.instructions),
-          items: arr(s.items),
-        };
-      })
-    : [];
+    const sections = Array.isArray(raw.sections)
+      ? raw.sections.map((section) => {
+          const s = obj(section);
+          return {
+            heading: str(s.heading),
+            instructions: str(s.instructions),
+            items: arr(s.items),
+          };
+        })
+      : [];
 
-  return {
-    title: str(raw.title) || `${plan.title} - Çalışma Kağıdı`,
-    student_instructions: str(raw.student_instructions),
-    sections,
-    answer_key: arr(raw.answer_key),
-  };
+    result = {
+      title: str(raw.title) || `${plan.title} - Çalışma Kağıdı`,
+      student_instructions: str(raw.student_instructions),
+      sections,
+      answer_key: arr(raw.answer_key),
+    };
+
+    const problems = [];
+    const itemCount = countWorksheetItems(result);
+    if (itemCount < WORKSHEET_MIN_ITEMS) {
+      problems.push(
+        `Toplam yalnızca ${itemCount} madde üretildi, en az ${WORKSHEET_MIN_ITEMS} madde gerekiyor (kağıdı gerçekten doldurmak için) - bölüm sayısını veya bölüm başına madde sayısını artır, gerekirse aynı kelimeleri farklı görev tiplerinde tekrar kullan.`
+      );
+    }
+    const banned = findWorksheetBannedPhrases(result);
+    if (banned.length) {
+      problems.push(
+        'Kağıtta fiziksel karşılığı olmayan bir yönerge kalıbı tespit edildi (örn. "çizgiyle eşleştir" / "resmi boya" / "resme bak") - bunun yerine tek satırda tamamlanabilir bir görev yaz (boşluk doldurma, aynı satırda seçenekli soru, doğru/yanlış).'
+      );
+    }
+
+    if (!problems.length) return { ...result, qa: { passed: true, attempts: attempt, problems: [] } };
+    lastProblems = problems;
+  }
+
+  return { ...result, qa: { passed: false, attempts: MAX_ATTEMPTS, problems: lastProblems } };
 }
 
 // ===========================================================================

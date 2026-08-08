@@ -287,12 +287,31 @@ kendi modalinde önizlenip `materials` tablosuna kaydedilebilir veya `.json` ola
 | --- | --- | --- |
 | 🎮 HTML5 Oyun Kodu Üret | Çarkıfelek / eşleştirme / kelime avı - tek dosyalık, çalışan HTML/JS | `GAME` |
 | 🎧 Listening Metni Üret | Senaryo + 30-45 sn öğretmen okuma pasajı + 3 anlama sorusu | `LISTENING` |
-| 📺 Görsel & Materyal Önerisi | Google Görseller arama sorguları + tahta etkinliği önerileri | `SLIDE` |
-| 📝 Worksheet Üret | Bastırılabilir, 1-3 bölümlü çalışma kağıdı (öğrenci yönergesi + maddeler) + öğretmen için cevap anahtarı | `WORKSHEET` |
+| 🖼️ Ders Sunumu Üret | Görsel olarak zengin, tek dosyalık HTML5 slayt gösterisi (başlık + kelime başına 1 slayt + kapanış) | `SLIDE` |
+| 📝 Worksheet Üret | Bastırılabilir, 2-4 bölümlü, en az 12 maddelik çalışma kağıdı (öğrenci yönergesi + maddeler) + öğretmen için cevap anahtarı | `WORKSHEET` |
 
 Materyal, ders henüz Supabase'e kaydedilmemişse `lesson_id: null` ile kaydedilir (bağlantısız);
 ders kaydedildikten sonra üretilen materyaller otomatik olarak o dersin `id`'sine bağlanır.
 Hub ekranındaki her satırda bir "Sil" butonu bulunur (onay penceresiyle, geri alınamaz).
+
+**🧪 Materyal Denetçisi (deterministik QA + otomatik yeniden üretim):** `GAME`, `WORKSHEET`
+ve `SLIDE` üreticilerinin her biri, ders planları için AG-3'ün yaptığı denetimin materyal
+üretimindeki karşılığı olan bir doğrulama katmanından geçer - LLM'siz, dolayısıyla ucuz ve
+güvenilir, deterministik kurallarla:
+- **Oyun:** Başlangıçta `visibility:hidden`/`display:none`/`opacity:0` ile gizlenmiş
+  tıklanabilir bir kart/buton var mı (geçmişte gerçekten yaşanan, oyunu tamamen kıran bir
+  hata) + çarkıfelek türünde gerçek bir `conic-gradient` + `rotate()` animasyonu var mı.
+- **Worksheet:** Toplam madde sayısı bir sayfayı gerçekten dolduracak kadar (en az 12) mı +
+  kağıtta karşılığı olmayan bir yönerge kalıbı ("çizgiyle eşleştir", "resmi boya" vb.) var mı.
+- **Sunum:** Hedef kelime sayısına göre yeterli slayt derinliği var mı + CSS `gradient`
+  kullanımı (estetik zenginlik) + klavye ok tuşlarıyla gezinme var mı.
+
+Sorun bulunursa, TESPİT EDİLEN SOMUT sorun modele geri beslenerek materyal en fazla 3
+denemeye kadar otomatik olarak yeniden üretilir - öğretmen elle "Yeniden Üret"e basmadan
+önce zaten en iyi versiyon üretilmiş olur. Sonuç, önizleme modalında küçük bir "✅ Materyal
+Denetçisi kontrolünden geçti" / "⚠️ ... hâlâ şu sorunları işaretledi" rozetiyle gösterilir
+(bkz. `agentEngine.js` içindeki `validateGameHtml` / `validateSlideHtml` /
+`generateWorksheet`'in denetim mantığı, ve `materialGeneratorModal.js#qaBadgeHTML`).
 
 **📝 Worksheet Üret:** Ders planına özel (hedef kelimeler/kazanımlar) bir çalışma kağıdı
 üretir; önizleme modalında "🖨️ Yazdır" butonu, sayfanın kendi görünümünü bozmadan gizli bir
@@ -303,12 +322,18 @@ yazı ağırlıklı olabilir. Otonom Ünite Modu'nda AG-2, gerektiğinde ilgili 
 `teacher_script`'inde "📝 Worksheet dağıtılsın: ..." notuyla bu üreticinin ne zaman
 kullanılacağını işaret eder.
 
+**🖼️ Ders Sunumu Üret:** Hedef kelime listesindeki HER kelime için ayrı bir slayt (büyük
+tipografi + emoji/CSS şekli + örnek cümle + Türkçe karşılığı), bir başlık slaytı ve bir
+kapanış slaytı üretir - hepsi tek bir self-contained HTML dosyasında, gradient arkaplanlar,
+buton + klavye gezinmesiyle. Önizleme modalında "🖥️ Tam Ekran Sun" butonu, sunumu yeni bir
+sekmede açar (akıllı tahtada doğrudan projekte edilebilir).
+
 Ders planında hedef kelime listesi (`target_vocab`) boşsa (ör. AG-2 üretmediyse), "🎮 HTML5
 Oyun Kodu Üret" modalı üretime başlamadan önce bunu bir uyarı olarak gösterir - agent yine de
 boş listeyle üretim yapabilir ama öğretmen bunun farkında olur.
 
-**Oyun kodu güvenliği:** Üretilen HTML/JS, `sandbox="allow-scripts"` (allow-same-origin OLMADAN)
-bir `<iframe>` içinde çalıştırılır - opak origin sayesinde sayfanın `localStorage`'ına
+**Oyun/sunum kodu güvenliği:** Üretilen HTML/JS, `sandbox="allow-scripts"` (allow-same-origin
+OLMADAN) bir `<iframe>` içinde çalıştırılır - opak origin sayesinde sayfanın `localStorage`'ına
 (OpenAI anahtarı dahil) veya üst pencereye erişemez.
 
 ### 📄 PDF Metin Ayıklama

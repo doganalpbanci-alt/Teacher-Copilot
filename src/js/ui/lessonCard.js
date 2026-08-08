@@ -54,7 +54,7 @@ export function renderLessonCardHTML(plan, meta = {}) {
         <div class="form-actions">
           <button class="btn" type="button" id="btn-gen-game">🎮 HTML5 Oyun Kodu Üret</button>
           <button class="btn" type="button" id="btn-gen-listening">🎧 Listening Metni Üret</button>
-          <button class="btn" type="button" id="btn-gen-visual">📺 Görsel &amp; Materyal Önerisi</button>
+          <button class="btn" type="button" id="btn-gen-visual">🖼️ Ders Sunumu Üret</button>
           <button class="btn" type="button" id="btn-gen-worksheet">📝 Worksheet Üret</button>
         </div>
       </div>

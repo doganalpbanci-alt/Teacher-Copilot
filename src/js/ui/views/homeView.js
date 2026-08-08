@@ -20,7 +20,7 @@ import {
   runUnitPipeline,
   generateGameCode,
   generateListeningMaterial,
-  generateVisualSuggestions,
+  generateSlidePresentation,
   generateWorksheet,
 } from '../../agentEngine.js';
 import { hasApiKey } from '../../services/apiKeyStore.js';
@@ -284,7 +284,7 @@ const TOOL_EXECUTORS = {
     } else if (args.material_type === 'LISTENING') {
       content = await generateListeningMaterial({ plan, gradeLevel });
     } else if (args.material_type === 'SLIDE') {
-      content = await generateVisualSuggestions({ plan, gradeLevel });
+      content = await generateSlidePresentation({ plan, gradeLevel });
     } else if (args.material_type === 'WORKSHEET') {
       content = await generateWorksheet({ plan, gradeLevel });
     } else {
