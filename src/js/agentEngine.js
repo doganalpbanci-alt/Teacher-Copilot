@@ -981,6 +981,47 @@ const GAME_TYPE_DESCRIPTIONS = {
   word_search: 'kelime avı ızgarası (word search)',
 };
 
+/**
+ * Her oyun türü için ZORUNLU mekanik tarifi. Bu, modelin "matching" gibi genel
+ * bir isimden kendi başına ne inşa edeceğini tahmin etmesini önler - önceki
+ * sürümlerde model bunu tahmin ederken gerçek hatalar üretti (örn. bir
+ * "matching" oyununda tüm kartları başlangıçta CSS visibility:hidden yaparak
+ * hem görünmez hem TIKLANAMAZ hale getirdi - oyun tamamen kırıktı; bir "wheel"
+ * oyununda da hiç dönme animasyonu/görsel çark olmadan sadece metin değiştiren
+ * statik bir daire üretti). Aşağıdaki tarifler bunun tekrarını önlemek için.
+ */
+const GAME_TYPE_SPECS = {
+  matching: `
+- TÜM kartlar (hem kelime hem anlam/resim kartları) SAYFA AÇILIR AÇILMAZ görünür
+  ve tıklanabilir olmalı - HİÇBİR kart CSS ile "visibility: hidden", "display: none"
+  veya "opacity: 0" başlangıç durumunda OLMAMALI (tıklanması gereken bir öğe asla
+  görünmez/tıklanamaz başlamaz - bu en sık yapılan hatadır).
+- Kartlar karışık sırada bir ızgarada (grid) dizilir; öğrenci bir kelime kartına,
+  sonra eşleşen anlam/resim kartına tıklar. Doğru eşleşme: her iki kart yeşile
+  döner ve sabit kalır (artık tıklanamaz). Yanlış eşleşme: her iki kart kısaca
+  kırmızı yanıp söner, sonra NORMAL (yine görünür/tıklanabilir) rengine döner.
+- Emoji'leri "resim" yerine kullanabilirsin (örn. 🍎 kartı "apple" kelime kartıyla
+  eşleşir) - hedef kelimelere uygun emoji seç.`,
+  wheel: `
+- GERÇEK bir döner çark görünümü olmalı: CSS "conic-gradient" ile renkli
+  dilimlere bölünmüş dairesel bir çark + üstünde sabit bir ok/işaretçi (▼) çiz.
+  Çarkın üzerine kelimeleri eşit aralıklarla (dilim başına bir kelime) yerleştir.
+- "Çevir" butonuna basınca çark GERÇEKTEN DÖNMELİ: JavaScript ile çarkın
+  "transform: rotate(...)" değerini birkaç tam turdan (örn. 1080°-1800° arası,
+  rastgele) + rastgele bir ekstra açıdan oluşan bir değere ayarla, CSS
+  "transition: transform 3s cubic-bezier(...)" ile yumuşak bir yavaşlama efekti
+  ver. Dönüş bitince ok işaretçisinin hizasındaki dilimin kelimesini sonuç
+  olarak göster. Statik bir daire içinde yalnızca metin değiştirmek YETERSİZDİR.`,
+  word_search: `
+- Harflerden oluşan bir IZGARA (HTML table veya CSS grid, hücre başına TEK harf)
+  çiz; hedef kelimelerin HER biri ızgara içinde yatay veya dikey olarak gizli
+  olsun, kalan hücreler rastgele harflerle doldurulsun.
+- Öğrenci harflere sırayla tıklayarak bir kelimeyi seçer (veya fare ile
+  sürükler); bir kelimenin TÜM harfleri doğru sırada seçildiğinde o hücreler
+  yeşile döner ve kelime altta "bulundu" listesine eklenir. Tüm kelimeler
+  bulununca bir kutlama mesajı göster.`,
+};
+
 const GAME_SYSTEM_PROMPT = `
 Sen, İngilizce öğretmenleri için akıllı tahtada oynanacak basit, TEK DOSYALIK HTML5
 eğitim oyunları üreten bir kod ajanısın.
@@ -1000,6 +1041,10 @@ KURALLAR:
    HATASIZ ve tarayıcıda doğrudan çalışır olmalı.
 6. "html" string'i JSON içine gömülürken çift tırnak, satır sonu ve ters bölü gibi
    karakterler JSON kaçış kurallarına (\\", \\n, \\\\) uygun şekilde kaçışlanmalı.
+7. TESLİM ETMEDEN ÖNCE ZİHNİNDE OYNA: sayfa ilk açıldığında hangi öğeler görünür
+   ve tıklanabilir olmalı, kullanıcı onlara tıklayınca gerçekten ne olacak, adım
+   adım kontrol et. Kullanıcının tıklaması gereken HİÇBİR öğe başlangıçta
+   "visibility: hidden", "display: none" veya ekran dışı bir konumda OLAMAZ.
 `.trim();
 
 /**
@@ -1019,6 +1064,9 @@ export async function generateGameCode({ plan, gradeLevel, gameType }) {
 ${lessonContextBlock(plan, gradeLevel)}
 
 İSTENEN OYUN TÜRÜ: "${gameType}" - ${GAME_TYPE_DESCRIPTIONS[gameType] || gameType}
+
+BU OYUN TÜRÜ İÇİN ZORUNLU MEKANİK:
+${GAME_TYPE_SPECS[gameType] || '- Belirtilen oyun türüne uygun, tamamen çalışan bir mekanik tasarla.'}
 
 Yukarıdaki hedef kelimeleri kullanarak, sistem talimatındaki JSON şemasına birebir
 uyan, tek dosyalık, çalışır bir HTML5 oyunu üret. "game_type" alanına "${gameType}" yaz.
@@ -1134,6 +1182,32 @@ const WORKSHEET_SYSTEM_PROMPT = `
 Sen, İngilizce öğretmenleri için bastırılıp öğrencilere dağıtılacak, tek sayfalık
 çalışma kağıtları (worksheet) hazırlayan bir pedagojik içerik ajanısın.
 
+ÇOK ÖNEMLİ - SAYFA NASIL YAZDIRILIYOR: Senin ürettiğin JSON, DÜZ METİN olarak
+basılıyor - her "items" maddesi kağıda TEK SATIRLIK, numaralı bir liste öğesi
+olarak basılır. Sayfada HİÇBİR resim/fotoğraf, HİÇBİR çizim alanı, HİÇBİR iki
+sütunlu eşleştirme kolonu ve öğrencinin çizgi çekebileceği HİÇBİR boşluk YOKTUR.
+Bu yüzden:
+- "Resmi boya", "çizgiyle eşleştir", "resme bak" gibi bir GÖRSEL'in var olduğunu
+  varsayan yönergeler YAZMA - kağıtta o görsel/çizim alanı fiziksel olarak
+  YOKTUR, öğrenci onu yapamaz.
+- Bunun yerine, YALNIZCA tek bir metin satırı içinde tamamlanabilecek görevler
+  tasarla: boşluk doldurma, doğru seçeneği yazma/daire içine alma (seçenekler
+  AYNI satırda verilir), doğru/yanlış, kısa cevap, basit bir bulmaca/kod çözme.
+  Görsel canlılık için emoji kullan (emoji yazdırılabilir, gerçek bir görsel
+  gibi çalışır) - ama emoji'yi "boyanacak resim" gibi değil, sorunun bir PARÇASI
+  olarak kullan.
+
+İYİ ÖRNEKLER (bunun gibi yaz):
+- "🐕 ___ ___ ___ (yaz: dog)"                              (boşluk doldurma)
+- "Which one is red? 🍎 apple  /  🍌 banana  →  ______"     (aynı satırda seçenekli)
+- "🐱 is a cat.  Doğru mu? Evet / Hayır"                    (doğru/yanlış)
+- "1-2-3-4-5, üzerine bir daire çiz: 3️⃣"                    (tek satırda tamamlanabilir işaretleme)
+
+KÖTÜ ÖRNEKLER (bunları ASLA yazma - kağıtta karşılığı yok):
+- "Draw a line from the animal to its name" (iki sütun yok, çizilecek çizgi yok)
+- "Color the apple red"                      (boyanacak resim yok)
+- "Look at the picture and name it"          (bakılacak bir resim yok)
+
 KURALLAR:
 1. SADECE geçerli JSON döndür:
 {
@@ -1143,20 +1217,20 @@ KURALLAR:
   "answer_key": string[]
 }
    Açıklama, markdown kod bloğu, ek metin YOK.
-2. "title" kısa ve derse özel olsun (örn. "Family Members - Eşleştirme Kağıdı").
+2. "title" kısa ve derse özel olsun (örn. "Family Members - Fill in the Blank").
 3. "student_instructions", öğrencinin kağıdın üstünde göreceği, sınıf seviyesine
    uygun TEK cümlelik bir yönerge olsun (küçük sınıflar için basit, büyük renkli
-   dille; örn. "Renkleri doğru kelimeyle eşleştir! 🎨").
-4. "sections" dizisinde 1 ila 3 arası bölüm olsun; her bölüm somut, YAZDIRILABİLİR
-   bir alıştırma tipi olmalı (eşleştirme, boşluk doldurma, resim boyama/işaretleme
-   yönergesi, basit çoktan seçmeli, kelime-resim eşleştirme vb.) - "items" dizisi o
-   bölümün TEK TEK maddelerini (sorular/eşleştirme çiftleri/boyanacak nesneler) içerir.
+   dille) - yukarıdaki kısıtlamaya uygun bir görev tarif etmeli (örn. "Boşlukları
+   doldur ve emoji ile eşleştir! ✏️" - "çizgiyle eşleştir" veya "boya" DEĞİL).
+4. "sections" dizisinde 1 ila 3 arası bölüm olsun; her bölümün TÜM maddeleri
+   yukarıdaki İYİ ÖRNEKLER kalıbında, tek satırda tamamlanabilir olmalı.
 5. Küçük yaş grupları (1-4. sınıf / karma) için dilbilgisi terimi kullanma; büyük,
    net, tek satırlık maddeler yaz. Sınıf seviyesi 5 ve üzerindeyse biraz daha
    yazı-ağırlıklı olabilir ama yine akıllı tahta/kağıt için KISA ve net kal.
-6. "answer_key" dizisine, "sections"taki maddelerin doğru cevaplarını (varsa) aynı
-   sırayla, kısa şekilde yaz; boyama/serbest üretim gibi tek doğru cevabı olmayan
-   maddeler için o maddeye karşılık gelen notu boş bırakabilirsin ("—").
+6. "answer_key" dizisine, "sections"taki maddelerin doğru cevaplarını aynı
+   sırayla, kısa şekilde yaz - her madde tek satırda tamamlanabilir bir görev
+   olduğundan (kural 4), gerçek bir cevabı OLMAYAN madde neredeyse hiç olmamalı;
+   olursa bile o maddeye karşılık gelen notu boş bırakabilirsin ("—").
 7. Öğrenciye yönelik tüm örnek kelime/cümle içerikleri İNGİLİZCE, yönergeler
    öğrencinin anlayacağı sadelikte olabilir (küçük sınıflarda Türkçe yönerge + İngilizce
    içerik karışık kullanılabilir).
