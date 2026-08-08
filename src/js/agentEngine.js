@@ -510,6 +510,10 @@ MOD: PLAYFUL SUMMER SCHOOL (Yaz Okulu, 1-4. sınıf karma grup)
   Dilbilgisi terimi/metadili KULLANMA (örn. "present simple" değil, doğrudan
   şarkı/kalıp öğret); büyükler için ek bir zorlaştırma notu, küçükler için resim/
   işaretleme bazlı bir kolaylaştırma notu ekleyebilirsin.
+- "presentation.grammar_point" alanını HER ZAMAN boş string ("") bırak - bu modda
+  bu alan hiç kullanılmaz, içine bir cümle kalıbı/fonksiyonel dil açıklaması bile
+  YAZMA (öğretilecek kalıp varsa onu doğrudan "target_vocab" veya "teacher_script"
+  içinde doğal biçimde ver).
 - Ders TAMAMEN eğlenceli ve ETKİNLİK TABANLI olmalı: şarkı, TPR (kalk-otur, dokun,
   göster gibi komutlarla tüm vücut hareketi), oyun, boyama/eşleştirme, el kuklası,
   parmak oyunu gibi somut etkinlikler kullan. Öğretmenin tahtada uzun uzun
