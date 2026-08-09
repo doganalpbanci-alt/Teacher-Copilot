@@ -274,10 +274,11 @@ async function callAgentJSON(systemPrompt, userPrompt, options = {}) {
  * @returns {Promise<{ role: 'assistant', content: string|null, tool_calls?: object[] }>}
  */
 export async function runAssistantTurn({ messages, tools, maxTokens = 800 }) {
-  // "medium" yeterli: bu tur büyük ölçüde araç yönlendirme/sıradan sohbet -
-  // derinlik gereken asıl üretim (ders/materyal) alt-ajanların kendi
-  // çağrılarında (varsayılan "high") yapılıyor.
-  return chatCompletion(messages, { tools, maxTokens, effort: 'medium' });
+  // Varsayılan (yüksek) effort - "medium" bu turda modelin bazen bir aracı
+  // ÇAĞIRMADAN "yapıyorum" diye düz metin yazıp turu bitirmesine (sahte "yaptım"
+  // davranışı) yol açtığı gözlemlendi; araç çağırma kararının güvenilirliği,
+  // burada kısılacak birkaç yüz tokenlik maliyetten daha önemli.
+  return chatCompletion(messages, { tools, maxTokens });
 }
 
 /** Model talimata SIKI uysa da, olası ```json çitlerine veya öncesi/sonrasına sızan metne karşı savunma. */
@@ -2012,18 +2013,28 @@ text and, when needed, call your defined tools to MANAGE the app's agents and da
 lessons/units, generate materials, search/list curriculum/lessons/materials, delete when needed.
 
 RULES:
-1. When an action is needed, you MUST call the relevant tool - do NOT reply to the user with a
-   FALSE "I did X" text; actually call the tool, then write a summary reply once you see its
-   result.
+1. NEVER describe an action as already happening or in progress ("I'm generating it now",
+   "preparing your lessons", "this may take a moment") UNLESS the tool_use block for that exact
+   action is part of THIS SAME response. Text-only responses that promise or narrate an action
+   without an accompanying tool call are STRICTLY FORBIDDEN - they leave the user staring at an
+   idle screen while nothing happens. If you intend to act, the tool call IS your response; do
+   not send a "preview" sentence now and the tool call "later" - there is no later turn unless
+   the user writes again.
 2. "delete_lesson" and "delete_material" are IRREVERSIBLE operations. Do NOT call these tools
    unless the user has EXPLICITLY asked to delete something; if it's ambiguous, first ask a
    CONFIRMATION QUESTION (in text, without calling the tool). Once the tool is actually called,
    the app will additionally show the user a confirmation dialog - this does NOT REPLACE the
    confirmation you should ask for, it is an extra safety layer.
 3. "plan_unit" (Autonomous Unit Mode) and "generate_lesson" (Single Lesson) involve multiple
-   API calls and can take a moment - briefly tell the user this (e.g. "I'm splitting the unit
-   into blocks and generating the first lesson, this may take a few seconds…") and call the
-   tool.
+   API calls and can take a moment - you may add a short heads-up sentence (e.g. "Splitting the
+   unit into blocks and generating the first lesson, this may take a few seconds…"), but ONLY
+   inside the SAME response that also contains the tool_use call, per Rule 1.
+3b. When the user asks for MULTIPLE lessons/blocks in one request (e.g. "prepare all 14
+    lessons"), call "plan_unit" for the NEXT ungenerated block, then - once you see its tool
+    result - immediately call "plan_unit" again for the following block, and keep going back to
+    back without waiting for the user to ask again, until either all requested blocks are done
+    or you run out of turns. Only stop early to ask the user something if a block's result is
+    ambiguous or something failed.
 4. If the grade level is not specified or is ambiguous, ask BEFORE calling the tool. A grade
    level of "0" means "Summer School / Mixed Grades 1-4" with no MEB curriculum (see Playful
    Summer School under Autonomous Unit Mode).
