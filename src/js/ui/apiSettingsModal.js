@@ -1,8 +1,8 @@
 /**
  * apiSettingsModal.js - ⚙️ API Ayarları modalı
  * ---------------------------------------------------------------------------
- * OpenAI API anahtarını (ve opsiyonel model adını) kullanıcıdan alıp
- * apiKeyStore üzerinden yalnızca bu tarayıcının localStorage'ına kaydeder.
+ * Anthropic (Claude) API anahtarını (ve opsiyonel model adını) kullanıcıdan
+ * alıp apiKeyStore üzerinden yalnızca bu tarayıcının localStorage'ına kaydeder.
  */
 
 import { qs, toast } from './dom.js';
@@ -64,8 +64,8 @@ function handleSave(event) {
     toast('Lütfen bir API anahtarı girin.', 'error');
     return;
   }
-  if (!key.startsWith('sk-')) {
-    toast('Bu bir OpenAI anahtarına benzemiyor (sk- ile başlamalı).', 'error');
+  if (!key.startsWith('sk-ant-')) {
+    toast('Bu bir Anthropic anahtarına benzemiyor (sk-ant- ile başlamalı).', 'error');
     return;
   }
 
@@ -95,7 +95,7 @@ function template() {
         <div class="modal__head">
           <div>
             <h2 class="modal__title" id="api-modal-title">⚙️ API Ayarları</h2>
-            <p class="modal__desc">OpenAI anahtarınız yalnızca bu tarayıcıda saklanır.</p>
+            <p class="modal__desc">Anthropic (Claude) anahtarınız yalnızca bu tarayıcıda saklanır.</p>
           </div>
           <button class="icon-btn" type="button" id="api-modal-close" aria-label="Kapat">✕</button>
         </div>
@@ -104,25 +104,30 @@ function template() {
           <span class="alert__icon">⚠️</span>
           <span>
             Bu proje şu an sunucusuz (GitHub Pages) statik bir site olarak yayınlanıyor;
-            anahtar doğrudan tarayıcınızdan OpenAI'a gönderilir. Ortak/paylaşılan
+            anahtar doğrudan tarayıcınızdan Anthropic'e gönderilir. Ortak/paylaşılan
             cihazlarda kullanmayın, kimseyle paylaşmayın.
           </span>
         </div>
 
         <form class="stack" id="api-key-form">
           <div class="field">
-            <label class="field__label" for="api-key-input">OpenAI API Anahtarı</label>
+            <label class="field__label" for="api-key-input">Anthropic API Anahtarı</label>
             <div class="input-with-action">
               <input
                 class="input"
                 id="api-key-input"
                 type="password"
-                placeholder="sk-..."
+                placeholder="sk-ant-..."
                 autocomplete="off"
                 spellcheck="false"
               />
               <button class="btn btn--sm" type="button" id="api-key-toggle" aria-label="Anahtarı göster/gizle">👁️</button>
             </div>
+            <span class="field__hint">
+              Anahtarınız yoksa
+              <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">console.anthropic.com</a>
+              üzerinden alabilirsiniz.
+            </span>
           </div>
 
           <div class="field">

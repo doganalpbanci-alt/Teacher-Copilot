@@ -1,20 +1,20 @@
 /**
  * apiKeyStore.js
  * ---------------------------------------------------------------------------
- * OpenAI API anahtarının (BYOK - Bring Your Own Key) istemci tarafı saklama
- * katmanı. Proje şu an sunucusuz (GitHub Pages) yayınlandığından anahtar
- * YALNIZCA kullanıcının kendi tarayıcısında (localStorage) tutulur; koda
- * gömülmez ve OpenAI dışında hiçbir sunucuya gönderilmez.
+ * Anthropic (Claude) API anahtarının (BYOK - Bring Your Own Key) istemci
+ * tarafı saklama katmanı. Proje şu an sunucusuz (GitHub Pages) yayınlandığından
+ * anahtar YALNIZCA kullanıcının kendi tarayıcısında (localStorage) tutulur;
+ * koda gömülmez ve Anthropic dışında hiçbir sunucuya gönderilmez.
  */
 
-const KEY_STORAGE = 'ai-lesson-studio:openai-api-key';
-const MODEL_STORAGE = 'ai-lesson-studio:openai-model';
+const KEY_STORAGE = 'ai-lesson-studio:anthropic-api-key';
+const MODEL_STORAGE = 'ai-lesson-studio:anthropic-model';
 
 /** Anahtar veya model değiştiğinde tetiklenen olay adı. */
 export const API_KEY_CHANGE_EVENT = 'ai-lesson-studio:api-key-changed';
 
 /** Kullanıcı model belirtmezse kullanılacak varsayılan. */
-export const DEFAULT_MODEL = 'gpt-4o-mini';
+export const DEFAULT_MODEL = 'claude-sonnet-5';
 
 function emitChange() {
   window.dispatchEvent(new CustomEvent(API_KEY_CHANGE_EVENT));

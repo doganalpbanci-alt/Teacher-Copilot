@@ -78,7 +78,7 @@ export async function render(root) {
     const gradeLevel = Number(qs('#plan-pdf-grade', root).value);
 
     if (!hasApiKey()) {
-      toast('PDF\'ten yıllık plan ayrıştırmak için önce "⚙️ API Ayarları" ile OpenAI anahtarınızı girin.', 'error');
+      toast('PDF\'ten yıllık plan ayrıştırmak için önce "⚙️ API Ayarları" ile Anthropic anahtarınızı girin.', 'error');
       openApiSettingsModal();
       return;
     }
@@ -300,7 +300,7 @@ function template() {
         <div class="dropzone" id="plan-dropzone">
           <span class="dropzone__icon">⬆️</span>
           <span class="dropzone__title">Dosyayı sürükleyin veya seçin</span>
-          <span class="dropzone__hint">.csv / .json (ücretsiz, anında) · .pdf (agent ile ayrıştırılır, OpenAI anahtarı gerekir)</span>
+          <span class="dropzone__hint">.csv / .json (ücretsiz, anında) · .pdf (agent ile ayrıştırılır, Anthropic anahtarı gerekir)</span>
           <input type="file" accept=".csv,.json,text/csv,application/json,.pdf,application/pdf" />
         </div>
         <p class="field__hint" id="plan-pdf-status"></p>

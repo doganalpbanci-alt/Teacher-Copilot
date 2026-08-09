@@ -2,7 +2,7 @@
  * homeView.js - 🏠 Ana Sayfa
  * ---------------------------------------------------------------------------
  * Uygulamanın açılış ekranı: öğretmenle serbest metinle konuşan, gerektiğinde
- * gerçek ajanları/servisleri OpenAI tool-calling ile çağırıp veriyi yöneten
+ * gerçek ajanları/servisleri Claude tool-use ile çağırıp veriyi yöneten
  * (ders/materyal üretme, arama-listeleme, silme) bir "site asistanı" sohbeti.
  * Geçmiş kalıcıdır (bkz. services/chatService.js - Supabase varsa veritabanında,
  * yoksa demo modda localStorage'da).
@@ -88,7 +88,7 @@ export async function render(root) {
     if (!text || busy) return;
 
     if (!hasApiKey()) {
-      toast('Önce sağ üstteki "⚙️ API Ayarları" ile OpenAI anahtarınızı girin.', 'error');
+      toast('Önce sağ üstteki "⚙️ API Ayarları" ile Anthropic anahtarınızı girin.', 'error');
       openApiSettingsModal();
       return;
     }

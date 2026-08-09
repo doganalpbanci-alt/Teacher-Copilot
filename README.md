@@ -13,7 +13,9 @@ HTML / CSS / vanilla JS tabanlı, modüler bir arayüz; veri katmanı **Supabase
 > **Playful Summer School** modu, 1-4. sınıf karma yaz okulu gruplarına yönelik çok
 > günlü, eğlenceli/etkinlik tabanlı program üretebiliyor. Açılış ekranı artık kalıcı
 > hafızalı, tool-calling destekli bir **🏠 Ana Sayfa site asistanı**: sohbetle ders/ünite/
-> materyal ürettirebilir, arayıp listeleyebilir, onay isteyerek silebilirsiniz.
+> materyal ürettirebilir, arayıp listeleyebilir, onay isteyerek silebilirsiniz. Agent motoru
+> **Anthropic Claude API** (varsayılan model **Claude Sonnet 5**) kullanır - daha derin/
+> yapılandırılmış içerik üretimi için bilinçli olarak seçildi (bkz. `apiKeyStore.js`).
 
 ---
 
@@ -26,20 +28,20 @@ HTML / CSS / vanilla JS tabanlı, modüler bir arayüz; veri katmanı **Supabase
   edeceksiniz - bu bir hata değil: Supabase'in güvenlik modelinde erişim kontrolü anahtarın
   gizliliğiyle değil, veritabanındaki Row Level Security politikalarıyla sağlanır; anon/
   publishable key zaten derlenmiş JS paketine gömülüp herkese açık hale gelir (bkz. aşağıdaki
-  RLS notu). **Gerçek gizli anahtarlar** (OPENAI_API_KEY, Supabase **service_role** key) bunun
+  RLS notu). **Gerçek gizli anahtarlar** (ANTHROPIC_API_KEY, Supabase **service_role** key) bunun
   DIŞINDADIR ve hiçbir zaman koda/repoya yazılmaz. Tarayıcıya yalnızca `VITE_` önekli değerler açılır.
-- **OpenAI API anahtarı (BYOK):** Proje şu an GitHub Pages gibi sunucu içermeyen statik bir
-  ortamda yayınlandığından, kullanıcı kendi OpenAI anahtarını sağ üstteki **"⚙️ API Ayarları"**
+- **Anthropic (Claude) API anahtarı (BYOK):** Proje şu an GitHub Pages gibi sunucu içermeyen statik bir
+  ortamda yayınlandığından, kullanıcı kendi Anthropic anahtarını sağ üstteki **"⚙️ API Ayarları"**
   penceresinden girer. Anahtar **yalnızca kullanıcının kendi tarayıcısında** (`localStorage`)
   tutulur, koda gömülmez, repoya veya Supabase'e gönderilmez — bkz. `src/js/services/apiKeyStore.js`.
-  Bu istekler doğrudan tarayıcıdan `api.openai.com`'a gider; bu nedenle anahtar o tarayıcının
-  ağ isteklerinde görünür durumdadır (paylaşılan/ortak cihazlarda kullanılmamalıdır). İleride bir
-  backend/serverless katmana geçildiğinde `agentEngine.js` içindeki tek bir fonksiyon değiştirilerek
-  anahtar sunucu tarafına taşınabilir.
+  Bu istekler doğrudan tarayıcıdan `api.anthropic.com`'a gider (`anthropic-dangerous-direct-browser-access`
+  header'ıyla); bu nedenle anahtar o tarayıcının ağ isteklerinde görünür durumdadır (paylaşılan/ortak
+  cihazlarda kullanılmamalıdır). İleride bir backend/serverless katmana geçildiğinde `agentEngine.js`
+  içindeki tek bir fonksiyon değiştirilerek anahtar sunucu tarafına taşınabilir.
 - **Agent'ın ürettiği oyun kodu sandbox'lanır:** "🎮 HTML5 Oyun Kodu Üret" ile üretilen HTML/JS,
   `allow-same-origin` OLMADAN yalnızca `sandbox="allow-scripts"` ile bir `<iframe>` içinde
   çalıştırılır (bkz. `ui/materialGeneratorModal.js`). Bu, üretilen kodu opak bir origin'e
-  hapseder; sayfanın `localStorage`'ına (OpenAI anahtarı dahil) veya DOM'una erişemez.
+  hapseder; sayfanın `localStorage`'ına (Anthropic anahtarı dahil) veya DOM'una erişemez.
 - **MEB kitap PDF'leri hiçbir yere yüklenmez:** Metin, `pdf.js` (CDN'den yüklenen üçüncü parti
   kütüphane) ile tamamen tarayıcı içinde ayıklanır; veritabanına yalnızca ayıklanan düz metin
   yazılır - dosyanın kendisi ne Supabase Storage'a ne başka bir yere gönderilir.
@@ -94,7 +96,7 @@ GitHub Pages'e otomatik deploy eder. `vite.config.js` içindeki `base`, yalnızc
 
 Supabase ortam değişkenleri (`VITE_SUPABASE_URL` vb.) isteğe bağlıdır — **Settings → Secrets
 and variables → Actions** altına eklenirse build'e dahil edilir; eklenmezse uygulama otomatik
-olarak demo modda (localStorage) çalışmaya devam eder. **OpenAI anahtarı bu workflow'a hiç
+olarak demo modda (localStorage) çalışmaya devam eder. **Anthropic anahtarı bu workflow'a hiç
 girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile tarayıcıya girilir (BYOK).
 
 ### 📱 PWA - telefona kurulum
@@ -102,7 +104,7 @@ girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile t
 Uygulama `vite-plugin-pwa` ile bir Progressive Web App olarak paketlenir (`vite.config.js`);
 build sırasında bir `manifest.webmanifest` ve bir service worker (`sw.js`) üretilir. Service
 worker **yalnızca** build edilen statik uygulama kabuğunu (JS/CSS/HTML/ikonlar) önbelleğe alır -
-Supabase/OpenAI gibi çapraz-origin API çağrılarına hiç dokunmaz (Workbox varsayılanı zaten
+Supabase/Anthropic gibi çapraz-origin API çağrılarına hiç dokunmaz (Workbox varsayılanı zaten
 yalnızca same-origin GET isteklerini önbelleğe alır), bu yüzden gerçek zamanlı veri asla bayat
 bir önbellekten servis edilmez.
 
@@ -140,7 +142,7 @@ materyal satırları gibi yoğun bileşenler tek sütuna sarar.
     └── js/
         ├── config.js          # TEK ortam değişkeni (Supabase) okuma noktası
         ├── supabaseClient.js  # Supabase SDK singleton + tablo sabitleri
-        ├── agentEngine.js     # Ana ders planı + 3 alt materyal üreticisi (OpenAI, BYOK)
+        ├── agentEngine.js     # Ana ders planı + 3 alt materyal üreticisi (Claude, BYOK)
         ├── app.js             # Router + navigasyon + bağlantı/anahtar rozetleri
         ├── services/          # Veri erişim katmanı (Supabase ⇄ localStore)
         │   ├── curriculumService.js
@@ -148,7 +150,7 @@ materyal satırları gibi yoğun bileşenler tek sütuna sarar.
         │   ├── lessonService.js
         │   ├── materialService.js
         │   ├── chatService.js # Ana Sayfa asistanının kalıcı sohbet geçmişi
-        │   ├── apiKeyStore.js # OpenAI anahtarının localStorage katmanı (BYOK)
+        │   ├── apiKeyStore.js # Anthropic anahtarının localStorage katmanı (BYOK)
         │   └── localStore.js
         ├── utils/
         │   ├── fileParser.js  # CSV/JSON ayrıştırma, sütun eşleme, pdf.js metin ayıklama
@@ -179,8 +181,8 @@ materyal satırları gibi yoğun bileşenler tek sütuna sarar.
 ### 🪄 Pedagojik Ders Planlayıcı Agent Engine
 
 `src/js/agentEngine.js`, ortaokul (5-8. sınıf) LGS İngilizce öğretimine özel bir sistem
-promptuyla OpenAI Chat Completions API'sini (`response_format: json_object`) çağırır ve
-şu yapıda bir ders planı üretir:
+promptuyla Anthropic Claude Messages API'sini (varsayılan model **Claude Sonnet 5**) çağırır
+ve şu yapıda bir ders planı üretir:
 
 ```json
 {
@@ -198,7 +200,7 @@ Kullanım: **Ders Planla** sekmesinde sınıf, ünite/konu (müfredattan seç ya
 süre ve öğretmen notu girilir → "🪄 Agent ile Planla" ile üretim yapılır → sonuç sağ
 panelde ikonlu/zaman çizelgeli bir kart olarak görüntülenir → "💾 Supabase'e Kaydet" ile
 `lesson_plans` tablosuna (`presentation_flow` = tüm plan JSON'u, `listening_script` ve
-`game_data` da ayrıca eşlenir) yazılır. Agent çağrılmadan önce OpenAI anahtarı yoksa
+`game_data` da ayrıca eşlenir) yazılır. Agent çağrılmadan önce Anthropic anahtarı yoksa
 form otomatik olarak "⚙️ API Ayarları" penceresini açar.
 
 **Geri bildirim döngüsü (feedback loop):** Yeni bir ders üretilirken, aynı sınıf için
@@ -233,8 +235,8 @@ yayınlanır (`ui/agentThoughtStreamModal.js`) - örn:
 [AG-3: Pedagogical Critic] 🟢 Revize onaylandı (Pedagoji Puanı: 95/100). Kart oluşturuluyor.
 ```
 
-Bu satırlar **simülasyon değildir** - her biri pipeline'ın o an gerçekten yaptığı bir OpenAI
-çağrısına birebir karşılık gelir.
+Bu satırlar **simülasyon değildir** - her biri pipeline'ın o an gerçekten yaptığı bir Anthropic
+API çağrısına birebir karşılık gelir.
 
 **🎯 Kademeli Mod Mimarisi (grade-based pedagogy):** Sınıf seçimine göre AG-2'nin sistem
 promptu otomatik değişir, ayrı bir seçici yoktur:
@@ -299,10 +301,11 @@ kaydedilebilir). Ayrıca form aynı sınıf/ünite ile tekrar gönderildiğinde 
 bir bloğa geçilmeden), pipeline otomatik olarak **son görüntülenen bloğa** döner - her
 resubmit'te 1. bloğa sıfırlanmaz.
 
-**⚠️ Hata mesajları:** `callAgentJSON`, OpenAI'dan dönen 429 durumunu ayırt eder - kota/bakiye
-tükenmişse ("insufficient_quota") kullanıcıya `platform.openai.com` kontrolü önerilir, aksi
-halde geçici rate-limit için birkaç saniye sonra tekrar denemesi söylenir; 5xx sunucu
-hatalarında ayrı bir "geçici sorun" mesajı gösterilir - tüm mesajlar toast olarak Türkçe verilir.
+**⚠️ Hata mesajları:** `chatCompletion`, Anthropic'ten dönen 401 (geçersiz anahtar) ve 429
+(rate limit/kota) durumlarını ayırt eder - kota/bakiye sorunlarında kullanıcıya
+`console.anthropic.com` kontrolü önerilir, aksi halde geçici rate-limit için birkaç saniye
+sonra tekrar denemesi söylenir; 5xx sunucu hatalarında ayrı bir "geçici sorun" mesajı
+gösterilir - tüm mesajlar toast olarak Türkçe verilir.
 
 ### 🧪 Materyal Alt-Üreticileri (sub-agents)
 
@@ -361,7 +364,7 @@ bu yüzden bu moddaki bir ders kaydedildiğinde (Otonom Ünite Modu'nda veya Ana
 asistanının `plan_unit` aracıyla), sunum ÖĞRETMEN AYRICA İSTEMEDEN otomatik üretilip derse
 bağlanır (bkz. `services/autoMaterialService.js#autoGenerateSlideForLesson`). LGS
 Mastery/Communicative modlarında script bu şekilde slayt akışına göre yazılmadığından, orada
-sunum hâlâ isteğe bağlı (manuel buton) kalır - gereksiz bir OpenAI çağrısına yol açmamak için.
+sunum hâlâ isteğe bağlı (manuel buton) kalır - gereksiz bir API çağrısına yol açmamak için.
 
 **📝 Worksheet Üret:** Ders planına özel (hedef kelimeler/kazanımlar) bir çalışma kağıdı
 üretir; önizleme modalında "🖨️ Yazdır" butonu, sayfanın kendi görünümünü bozmadan gizli bir
@@ -384,7 +387,7 @@ boş listeyle üretim yapabilir ama öğretmen bunun farkında olur.
 
 **Oyun/sunum kodu güvenliği:** Üretilen HTML/JS, `sandbox="allow-scripts"` (allow-same-origin
 OLMADAN) bir `<iframe>` içinde çalıştırılır - opak origin sayesinde sayfanın `localStorage`'ına
-(OpenAI anahtarı dahil) veya üst pencereye erişemez.
+(Anthropic anahtarı dahil) veya üst pencereye erişemez.
 
 ### 📦 Ders paketini indirme (.zip)
 
@@ -429,9 +432,9 @@ PDF'tir (birleşik hücreler, sayfa kırılmaları, tutarsız başlıklar). **M�
 Kitapları** sekmesindeki dropzone artık `.pdf` dosyalarını da kabul eder: sınıf seçilip PDF
 bırakıldığında, metin önce `pdf.js` ile tarayıcı içinde ayıklanır (dosyanın kendisi hiçbir
 yere gönderilmez), ardından `agentEngine.js#parseCurriculumPlanText` bu ham/dağınık metni
-OpenAI'a gönderip `{ unit_no, unit_title, week_no, learning_outcomes }` şeklinde temiz satırlara
+Claude'a gönderip `{ unit_no, unit_title, week_no, learning_outcomes }` şeklinde temiz satırlara
 dönüştürür; sonuç doğrudan `curriculum.importPlans()` ile tabloya aktarılır. CSV/JSON yolu
-anlık ve ücretsizdir; PDF yolu bir OpenAI çağrısı gerektirdiğinden **API anahtarı ister** -
+anlık ve ücretsizdir; PDF yolu bir Anthropic çağrısı gerektirdiğinden **API anahtarı ister** -
 anahtar yoksa akış otomatik olarak "⚙️ API Ayarları" penceresini açar. Metin uzunluğu ilk
 15.000 karakterle sınırlıdır (çok uzun planlar için gerekirse birden fazla PDF'e bölünüp ayrı
 ayrı yüklenmelidir).
@@ -439,8 +442,8 @@ ayrı yüklenmelidir).
 ### 🏠 Ana Sayfa Site Asistanı
 
 Uygulama artık **Ana Sayfa** ile açılır: öğretmenin serbest metinle konuştuğu, gerektiğinde
-uygulamanın kendi ajanlarını ve verilerini OpenAI **tool-calling** ile yöneten bir sohbet
-asistanı (`ui/views/homeView.js`, sistem promptu + araç şemaları `agentEngine.js#ASSISTANT_TOOLS`).
+uygulamanın kendi ajanlarını ve verilerini Claude'un **tool use** mekanizmasıyla yöneten bir
+sohbet asistanı (`ui/views/homeView.js`, sistem promptu + araç şemaları `agentEngine.js#ASSISTANT_TOOLS`).
 
 **Hafıza:** Her mesaj `chat_messages` tablosuna (Supabase varsa) ya da localStorage'a (demo modda)
 kalıcı olarak yazılır - sayfa yenilense, tarayıcı kapatılsa bile sohbet kaldığı yerden devam eder.
@@ -463,8 +466,8 @@ açar - kullanıcı onaylamadan gerçek silme işlemi hiç çalışmaz. Bu, mode
 davranışına ek, kod seviyesinde zorunlu bir katmandır (sistem promptu da modele önce teyit
 sorması gerektiğini söyler, ama bu tek başına güvenilir bir bariyer değildir).
 
-**Mimari:** `agentEngine.js`, tool-calling turunu (`runAssistantTurn`) OpenAI'a atar ve modelin
-ham mesajını (metin veya `tool_calls`) döner - araçların GERÇEK yürütülmesi (hangi serviste hangi
+**Mimari:** `agentEngine.js`, tool-calling turunu (`runAssistantTurn`) Claude'a atar ve modelin
+normalize edilmiş mesajını (metin veya `tool_calls`) döner - araçların GERÇEK yürütülmesi (hangi serviste hangi
 fonksiyon çağrılacağı) kasıtlı olarak `homeView.js`'te kalır, böylece `agentEngine.js` hiçbir
 zaman `services/*.js`'e bağımlı olmaz (katman ayrımı korunur). Çok adımlı bir istek (örn. "ders
 üret, sonra ona bir oyun da üret") en fazla 6 ardışık araç çağrısı döngüsüyle sınırlıdır
@@ -480,7 +483,7 @@ zaman `services/*.js`'e bağımlı olmaz (katman ayrımı korunur). Çok adıml�
 | `meb_books` | Ders kitabı PDF URL'i + çıkarılan metin |
 | `lesson_plans` | Ders planı: PPP akışı (JSONB), dinleme metni, oyun verisi, feedback, puan, `block_no` (Otonom Ünite önbellek anahtarı) |
 | `materials` | Derse bağlı materyaller: `GAME` / `WORKSHEET` / `LISTENING` / `SLIDE` |
-| `chat_messages` | Ana Sayfa asistanının sohbet geçmişi (role/content/tool_calls - OpenAI mesaj formatıyla birebir) |
+| `chat_messages` | Ana Sayfa asistanının sohbet geçmişi (role/content/tool_calls - normalize edilmiş, OpenAI tarzı mesaj formatıyla birebir; `agentEngine.js` içinde Claude'un tool_use şemasına çevrilir) |
 
 ---
 

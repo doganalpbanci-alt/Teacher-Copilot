@@ -10,69 +10,187 @@
  *    materyali, görsel/materyal önerisi
  *
  * MİMARİ NOTU: Proje şu an GitHub Pages gibi sunucu içermeyen bir statik
- * ortamda yayınlandığından, OpenAI Chat Completions API'si doğrudan
- * istemciden (BYOK) çağrılır. Anahtar yalnızca kullanıcının kendi
- * tarayıcısında (localStorage, bkz. services/apiKeyStore.js) tutulur.
+ * ortamda yayınlandığından, Anthropic Messages API'si doğrudan istemciden
+ * (BYOK) çağrılır. Anahtar yalnızca kullanıcının kendi tarayıcısında
+ * (localStorage, bkz. services/apiKeyStore.js) tutulur.
  * İleride bir backend/serverless katmana geçildiğinde, `callAgentJSON`
  * fonksiyonu; anahtarı sunucu tarafında saklayan bir proxy endpoint'ine
  * istek atacak şekilde değiştirilebilir - çağıran kodlar hiç değişmeden kalır.
+ *
+ * MODEL NOTU: Varsayılan model Claude Sonnet 5 (bkz. apiKeyStore.DEFAULT_MODEL).
+ * Bu model ailesinde (Sonnet 5) `temperature`/`top_p` gibi örnekleme
+ * parametreleri kabul edilmiyor (400 hatası) ve "thinking" parametresi
+ * belirtilmezse otomatik olarak adaptif modda (derin akıl yürütme) çalışıyor -
+ * tam olarak istediğimiz "az dış kaynak gerektiren, derinlikli" içerik üretimi
+ * için bilinçli olarak DOKUNULMADAN bırakıldı. `max_tokens` bu modda hem
+ * "düşünme" hem asıl yanıtı kapsayan ORTAK bir tavan olduğundan, her çağrıya
+ * THINKING_HEADROOM_TOKENS kadar ekstra pay ekliyoruz (bkz. aşağıda).
  */
 
 import { getApiKey, getModel } from './services/apiKeyStore.js';
 
-const OPENAI_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
-const REQUEST_TIMEOUT_MS = 60_000;
+const ANTHROPIC_ENDPOINT = 'https://api.anthropic.com/v1/messages';
+const ANTHROPIC_VERSION = '2023-06-01';
+const REQUEST_TIMEOUT_MS = 120_000;
+
+/**
+ * Sonnet 5 (ve üstü) modellerde "thinking" parametresi belirtilmediğinde
+ * otomatik olarak adaptif modda çalışır ve `max_tokens`, düşünme + asıl yanıt
+ * TOPLAMINI sınırlar. Her çağrının istediği maxTokens'a bu payı ekleyerek
+ * (özellikle yapılandırılmış JSON üretiminde) yanıtın düşünme aşamasında
+ * kesilip bozuk JSON dönmesini engelliyoruz.
+ */
+const THINKING_HEADROOM_TOKENS = 1500;
+/** Tek bir çağrıda toplam max_tokens için üst sınır (maliyet/gecikme koruması). */
+const MAX_TOKENS_CEILING = 8000;
 
 // ===========================================================================
-// Ortak OpenAI çağrı katmanı
+// Ortak Anthropic (Claude) çağrı katmanı
 // ===========================================================================
 
 /**
- * OpenAI Chat Completions API'sine çağrı atan tek ortak fonksiyon. Hata
- * mesajları ve zaman aşımı davranışı burada TEK bir yerde tanımlanır; hem
- * `callAgentJSON` (yapılandırılmış tek-atım JSON üretimi) hem de
- * `runAssistantTurn` (Ana Sayfa asistanının çok turlu tool-calling sohbeti)
- * bu fonksiyonu kullanır.
+ * Normalize edilmiş (OpenAI tarzı) mesaj dizisini Claude Messages API'sinin
+ * beklediği `{ system, messages }` şekline çevirir:
+ *  - "system" rollü mesajlar üst seviye tek bir `system` metnine birleştirilir
+ *    (Claude'da system mesajlar messages[] içinde YER ALMAZ).
+ *  - "tool" rollü mesajlar (araç sonuçları), Claude'un beklediği gibi TEK bir
+ *    "user" mesajı içinde ardışık `tool_result` bloklarına toplanır - ayrı ayrı
+ *    mesajlara bölünmesi modelin paralel araç çağırmayı bırakmasına yol açar.
+ *  - "assistant" + tool_calls içeren mesajlar, metin (varsa) + her araç çağrısı
+ *    için bir `tool_use` bloğuna çevrilir.
  *
- * @param {object[]} messages OpenAI mesaj dizisi (system/user/assistant/tool)
- * @param {{ maxTokens?: number, temperature?: number, responseFormatJson?: boolean, tools?: object[] }} [options]
- * @returns {Promise<object>} `choices[0].message` (ham, ayrıştırılmamış)
+ * @param {object[]} normalizedMessages
+ * @returns {{ system: string|undefined, messages: object[] }}
+ */
+function toClaudeMessages(normalizedMessages) {
+  const systemParts = [];
+  const claudeMessages = [];
+  let pendingToolResults = null;
+
+  const flushToolResults = () => {
+    if (pendingToolResults?.length) {
+      claudeMessages.push({ role: 'user', content: pendingToolResults });
+      pendingToolResults = null;
+    }
+  };
+
+  for (const msg of normalizedMessages) {
+    if (msg.role === 'system') {
+      if (msg.content) systemParts.push(msg.content);
+      continue;
+    }
+
+    if (msg.role === 'tool') {
+      pendingToolResults ??= [];
+      pendingToolResults.push({
+        type: 'tool_result',
+        tool_use_id: msg.tool_call_id,
+        content: msg.content ?? '',
+      });
+      continue;
+    }
+
+    flushToolResults();
+
+    if (msg.role === 'assistant' && msg.tool_calls?.length) {
+      const blocks = [];
+      if (msg.content) blocks.push({ type: 'text', text: msg.content });
+      for (const call of msg.tool_calls) {
+        let input = {};
+        try {
+          input = JSON.parse(call.function?.arguments || '{}');
+        } catch {
+          input = {};
+        }
+        blocks.push({ type: 'tool_use', id: call.id, name: call.function?.name, input });
+      }
+      claudeMessages.push({ role: 'assistant', content: blocks });
+      continue;
+    }
+
+    claudeMessages.push({ role: msg.role, content: msg.content ?? '' });
+  }
+  flushToolResults();
+
+  return { system: systemParts.join('\n\n') || undefined, messages: claudeMessages };
+}
+
+/** Claude'un tool_use/text içerik bloklarını, uygulamanın geri kalanının beklediği (OpenAI tarzı) normalize şekle çevirir. */
+function fromClaudeContent(content) {
+  const blocks = content ?? [];
+  const text = blocks
+    .filter((b) => b.type === 'text')
+    .map((b) => b.text)
+    .join('\n')
+    .trim();
+  const toolUseBlocks = blocks.filter((b) => b.type === 'tool_use');
+
+  return {
+    role: 'assistant',
+    content: text || null,
+    tool_calls: toolUseBlocks.length
+      ? toolUseBlocks.map((b) => ({
+          id: b.id,
+          type: 'function',
+          function: { name: b.name, arguments: JSON.stringify(b.input ?? {}) },
+        }))
+      : null,
+  };
+}
+
+/**
+ * Claude Messages API'sine çağrı atan tek ortak fonksiyon. Hata mesajları ve
+ * zaman aşımı davranışı burada TEK bir yerde tanımlanır; hem `callAgentJSON`
+ * (yapılandırılmış tek-atım JSON üretimi) hem de `runAssistantTurn` (Ana
+ * Sayfa asistanının çok turlu tool-calling sohbeti) bu fonksiyonu kullanır.
+ *
+ * @param {object[]} messages Normalize edilmiş (OpenAI tarzı) mesaj dizisi (system/user/assistant/tool)
+ * @param {{ maxTokens?: number, tools?: object[] }} [options]
+ * @returns {Promise<{ role: 'assistant', content: string|null, tool_calls?: object[] }>}
  */
 async function chatCompletion(messages, options = {}) {
   const apiKey = getApiKey();
   if (!apiKey) {
     throw new Error(
-      'OpenAI API anahtarı tanımlı değil. Sağ üstten "⚙️ API Ayarları" ile ekleyin.'
+      'Anthropic API anahtarı tanımlı değil. Sağ üstten "⚙️ API Ayarları" ile ekleyin.'
     );
   }
+
+  const { system, messages: claudeMessages } = toClaudeMessages(messages);
+  const requestedMaxTokens = options.maxTokens ?? 1800;
+  const maxTokens = Math.min(requestedMaxTokens + THINKING_HEADROOM_TOKENS, MAX_TOKENS_CEILING);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   let response;
   try {
-    response = await fetch(OPENAI_ENDPOINT, {
+    response = await fetch(ANTHROPIC_ENDPOINT, {
       method: 'POST',
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
+        'x-api-key': apiKey,
+        'anthropic-version': ANTHROPIC_VERSION,
+        // BYOK mimarisi gereği bu istek doğrudan tarayıcıdan atılıyor (bkz.
+        // dosya başındaki mimari notu) - Anthropic bu senaryo için CORS'u
+        // yalnızca bu header açıkça gönderildiğinde açıyor.
+        'anthropic-dangerous-direct-browser-access': 'true',
       },
       body: JSON.stringify({
         model: getModel(),
-        temperature: options.temperature ?? 0.6,
-        max_tokens: options.maxTokens ?? 1800,
-        ...(options.responseFormatJson ? { response_format: { type: 'json_object' } } : {}),
-        ...(options.tools ? { tools: options.tools, tool_choice: 'auto' } : {}),
-        messages,
+        max_tokens: maxTokens,
+        ...(system ? { system } : {}),
+        ...(options.tools ? { tools: options.tools, tool_choice: { type: 'auto' } } : {}),
+        messages: claudeMessages,
       }),
     });
   } catch (error) {
     if (error.name === 'AbortError') {
-      throw new Error('Agent zaman aşımına uğradı (60sn). Lütfen tekrar deneyin.');
+      throw new Error('Agent zaman aşımına uğradı (2dk). Lütfen tekrar deneyin.');
     }
     throw new Error(
-      "OpenAI API'sine ulaşılamadı. İnternet bağlantınızı kontrol edin veya API anahtarınızı doğrulayın."
+      "Anthropic API'sine ulaşılamadı. İnternet bağlantınızı kontrol edin veya API anahtarınızı doğrulayın."
     );
   } finally {
     clearTimeout(timer);
@@ -84,33 +202,37 @@ async function chatCompletion(messages, options = {}) {
       throw new Error('API anahtarı geçersiz. Lütfen "⚙️ API Ayarları"ndan kontrol edin.');
     }
     if (response.status === 429) {
-      const isQuota = errorBody?.error?.code === 'insufficient_quota';
       throw new Error(
-        isQuota
-          ? 'OpenAI hesabınızın kotası/bakiyesi tükendi. platform.openai.com üzerinden kontrol edin.'
-          : 'OpenAI istek limiti aşıldı (rate limit). Birkaç saniye bekleyip tekrar deneyin.'
+        'Anthropic istek limiti aşıldı veya bakiye/kota yetersiz (rate limit). console.anthropic.com üzerinden kontrol edin, birkaç saniye bekleyip tekrar deneyin.'
       );
     }
     if (response.status >= 500) {
-      throw new Error('OpenAI sunucu tarafında geçici bir sorun yaşıyor. Lütfen tekrar deneyin.');
+      throw new Error('Anthropic sunucu tarafında geçici bir sorun yaşıyor (veya aşırı yüklü). Lütfen tekrar deneyin.');
     }
-    throw new Error(errorBody?.error?.message || `OpenAI API hatası (HTTP ${response.status})`);
+    throw new Error(errorBody?.error?.message || `Anthropic API hatası (HTTP ${response.status})`);
   }
 
   const data = await response.json();
-  const message = data.choices?.[0]?.message;
-  if (!message) throw new Error('Agent boş bir yanıt döndürdü.');
-  return message;
+  if (data.stop_reason === 'refusal') {
+    throw new Error('Agent bu isteği güvenlik politikaları gereği reddetti. İsteği farklı ifade edip tekrar deneyin.');
+  }
+  if (!data.content) throw new Error('Agent boş bir yanıt döndürdü.');
+  return fromClaudeContent(data.content);
 }
 
 /**
- * OpenAI Chat Completions API'sini json_object modunda çağırır ve ayrıştırılmış
- * (ama henüz normalize edilmemiş) JSON'u döner. Tüm agent fonksiyonları bu
- * ortak katmanı kullanır; hata mesajları ve zaman aşımı davranışı tektir.
+ * Claude'u yapılandırılmış JSON üretmesi için çağırır ve ayrıştırılmış (ama
+ * henüz normalize edilmemiş) JSON'u döner. Tüm agent fonksiyonları bu ortak
+ * katmanı kullanır; hata mesajları ve zaman aşımı davranışı tektir.
+ *
+ * NOT: Claude'da OpenAI'daki gibi zorunlu bir "json_object" modu yok; bunun
+ * yerine sistem talimatlarındaki KESİN JSON şeması talimatına + aşağıdaki
+ * savunmacı extractJson()'a güveniyoruz (Sonnet 5 talimat takibi güçlü ve bu
+ * kalıp projede zaten test edilmiş durumda).
  *
  * @param {string} systemPrompt
  * @param {string} userPrompt
- * @param {{ maxTokens?: number, temperature?: number }} [options]
+ * @param {{ maxTokens?: number }} [options]
  * @returns {Promise<object>}
  */
 async function callAgentJSON(systemPrompt, userPrompt, options = {}) {
@@ -119,7 +241,7 @@ async function callAgentJSON(systemPrompt, userPrompt, options = {}) {
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt },
     ],
-    { ...options, responseFormatJson: true }
+    options
   );
 
   const rawContent = message.content;
@@ -135,23 +257,30 @@ async function callAgentJSON(systemPrompt, userPrompt, options = {}) {
 /**
  * Ana Sayfa'daki site asistanı için TEK bir sohbet turu çalıştırır (tool-calling
  * destekli). Modelin ya düz metin ("content") ya da bir veya daha fazla araç
- * çağrısı ("tool_calls") isteyen ham mesajını döner - döngüyü (araçları
- * çalıştırıp sonucu geri beslemek) çağıran taraf (bkz. ui/views/homeView.js)
- * yönetir, çünkü araçların gerçek yürütülmesi (Supabase/localStore servisleri)
- * bu dosyanın katmanına ait değildir.
+ * çağrısı ("tool_calls") isteyen normalize edilmiş mesajını döner - döngüyü
+ * (araçları çalıştırıp sonucu geri beslemek) çağıran taraf (bkz.
+ * ui/views/homeView.js) yönetir, çünkü araçların gerçek yürütülmesi
+ * (Supabase/localStore servisleri) bu dosyanın katmanına ait değildir.
  *
  * @param {{ messages: object[], tools: object[], maxTokens?: number }} input
  * @returns {Promise<{ role: 'assistant', content: string|null, tool_calls?: object[] }>}
  */
 export async function runAssistantTurn({ messages, tools, maxTokens = 800 }) {
-  return chatCompletion(messages, { tools, maxTokens, temperature: 0.4 });
+  return chatCompletion(messages, { tools, maxTokens });
 }
 
-/** response_format=json_object garanti etse de, olası ```json çitlerine karşı savunma. */
+/** Model talimata SIKI uysa da, olası ```json çitlerine veya öncesi/sonrasına sızan metne karşı savunma. */
 function extractJson(raw) {
   const trimmed = raw.trim();
-  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  return fenced ? fenced[1] : trimmed;
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fenced) return fenced[1];
+
+  const firstBrace = trimmed.search(/[{[]/);
+  const lastBrace = Math.max(trimmed.lastIndexOf('}'), trimmed.lastIndexOf(']'));
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1);
+  }
+  return trimmed;
 }
 
 /** Bir ders planından, alt materyal üreticilerine bağlam olarak verilecek özet blok. */
@@ -726,7 +855,6 @@ Yukarıdaki planı denetim kriterlerine göre değerlendir ve sistem talimatınd
 
   const raw = await callAgentJSON(buildCriticSystemPrompt(mode), userPrompt, {
     maxTokens: 700,
-    temperature: 0.3,
   });
 
   return {
@@ -1155,7 +1283,6 @@ uyan, tek dosyalık, çalışır bir HTML5 oyunu üret. "game_type" alanına "${
 
     const raw = await callAgentJSON(GAME_SYSTEM_PROMPT, userPrompt, {
       maxTokens: 3500,
-      temperature: 0.7,
     });
 
     result = {
@@ -1400,7 +1527,7 @@ Yukarıdaki derse özel, sistem talimatındaki JSON şemasına birebir uyan, gö
 olarak zengin bir HTML5 slayt gösterisi üret. En az ${expectedMinSlides} slayt olsun.
     `.trim();
 
-    const raw = await callAgentJSON(SLIDE_SYSTEM_PROMPT, userPrompt, { maxTokens, temperature: 0.7 });
+    const raw = await callAgentJSON(SLIDE_SYSTEM_PROMPT, userPrompt, { maxTokens });
 
     result = {
       title: str(raw.title) || `${plan.title} - Sunum`,
@@ -1559,7 +1686,6 @@ dağıtılabilir tek sayfalık bir çalışma kağıdı üret.
 
     const raw = await callAgentJSON(WORKSHEET_SYSTEM_PROMPT, userPrompt, {
       maxTokens: 2200,
-      temperature: 0.6,
     });
 
     const sections = Array.isArray(raw.sections)
@@ -1662,7 +1788,6 @@ Yukarıdaki metni sistem talimatındaki JSON şemasına göre ayrıştır.
 
   const raw = await callAgentJSON(CURRICULUM_PARSER_SYSTEM_PROMPT, userPrompt, {
     maxTokens: 4000,
-    temperature: 0.2,
   });
 
   const rows = Array.isArray(raw.rows) ? raw.rows : [];
@@ -1686,7 +1811,7 @@ Yukarıdaki metni sistem talimatındaki JSON şemasına göre ayrıştır.
 // Uygulamanın açılış ekranındaki sohbet asistanı: öğretmenle serbest metinle
 // konuşur, ihtiyaç oldukça yukarıdaki alt-ajanları (tekli ders üretici,
 // Otonom Ünite Modu pipeline'ı, materyal üreticileri) VE veri servislerini
-// (müfredat/ders/materyal arama-listeleme-silme) OpenAI'ın "tool calling"
+// (müfredat/ders/materyal arama-listeleme-silme) Claude'un "tool use"
 // mekanizmasıyla çağırır. Araçların TANIMI (isim/parametre şeması) burada,
 // gerçek YÜRÜTÜLMESİ ise ui/views/homeView.js'te - bu dosya hiçbir zaman
 // services/*.js'e bağımlı olmaz (katman ayrımı korunur).
@@ -1709,7 +1834,7 @@ KURALLAR:
    uygulama ayrıca kullanıcıya bir onay penceresi gösterecektir - bu senin
    sorman gereken teyidin YERİNE GEÇMEZ, ek bir güvenlik katmanıdır.
 3. "plan_unit" (Otonom Ünite Modu) ve "generate_lesson" (Tekli Ders) birden
-   fazla OpenAI çağrısı içerir ve biraz sürebilir - kullanıcıya bunu kısaca
+   fazla API çağrısı içerir ve biraz sürebilir - kullanıcıya bunu kısaca
    belirt (örn. "Üniteyi bloklara bölüp ilk dersi üretiyorum, birkaç saniye
    sürebilir…") ve aracı çağır.
 4. Sınıf seviyesi belirtilmemişse veya belirsizse, aracı çağırmadan ÖNCE sor.
@@ -1721,125 +1846,101 @@ KURALLAR:
    kullanılır") araç çağırmadan doğrudan METİNLE cevap ver.
 `.trim();
 
-/** OpenAI "tools" (function calling) şeması - bkz. ui/views/homeView.js#TOOL_EXECUTORS. */
+/** Claude "tools" (input_schema) şeması - bkz. ui/views/homeView.js#TOOL_EXECUTORS. */
 export const ASSISTANT_TOOLS = [
   {
-    type: 'function',
-    function: {
-      name: 'search_curriculum',
-      description:
-        'MEB yıllık müfredatında (curriculum_plans) sınıf/ünite bazlı kazanım arar. "0" sınıf seviyesi için sonuç boş döner (o modda müfredat yoktur).',
-      parameters: {
-        type: 'object',
-        properties: {
-          grade_level: { type: 'integer', description: 'Sınıf seviyesi (5-8)' },
-          unit_title: { type: 'string', description: 'Ünite adı (opsiyonel, kısmi eşleşme değil tam ada yakın olmalı)' },
-        },
-        required: ['grade_level'],
+    name: 'search_curriculum',
+    description:
+      'MEB yıllık müfredatında (curriculum_plans) sınıf/ünite bazlı kazanım arar. "0" sınıf seviyesi için sonuç boş döner (o modda müfredat yoktur).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        grade_level: { type: 'integer', description: 'Sınıf seviyesi (5-8)' },
+        unit_title: { type: 'string', description: 'Ünite adı (opsiyonel, kısmi eşleşme değil tam ada yakın olmalı)' },
+      },
+      required: ['grade_level'],
+    },
+  },
+  {
+    name: 'list_lessons',
+    description: 'Daha önce üretilip kaydedilmiş ders planlarını listeler (Arşiv verisiyle aynı).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        grade_level: { type: 'integer', description: 'Sınıf seviyesine göre filtrele (opsiyonel)' },
+        search: { type: 'string', description: 'Başlık/ünite adında geçen bir kelimeye göre filtrele (opsiyonel)' },
       },
     },
   },
   {
-    type: 'function',
-    function: {
-      name: 'list_lessons',
-      description: 'Daha önce üretilip kaydedilmiş ders planlarını listeler (Arşiv verisiyle aynı).',
-      parameters: {
-        type: 'object',
-        properties: {
-          grade_level: { type: 'integer', description: 'Sınıf seviyesine göre filtrele (opsiyonel)' },
-          search: { type: 'string', description: 'Başlık/ünite adında geçen bir kelimeye göre filtrele (opsiyonel)' },
-        },
+    name: 'list_materials',
+    description: 'Üretilmiş materyalleri (oyun/dinleme/görsel/worksheet) listeler (Hub verisiyle aynı).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        lesson_id: { type: 'string', description: 'Belirli bir derse ait materyalleri görmek için ders id\'si (opsiyonel)' },
+        type: { type: 'string', enum: ['GAME', 'WORKSHEET', 'LISTENING', 'SLIDE'], description: 'Materyal tipine göre filtrele (opsiyonel)' },
       },
     },
   },
   {
-    type: 'function',
-    function: {
-      name: 'list_materials',
-      description: 'Üretilmiş materyalleri (oyun/dinleme/görsel/worksheet) listeler (Hub verisiyle aynı).',
-      parameters: {
-        type: 'object',
-        properties: {
-          lesson_id: { type: 'string', description: 'Belirli bir derse ait materyalleri görmek için ders id\'si (opsiyonel)' },
-          type: { type: 'string', enum: ['GAME', 'WORKSHEET', 'LISTENING', 'SLIDE'], description: 'Materyal tipine göre filtrele (opsiyonel)' },
-        },
+    name: 'generate_lesson',
+    description:
+      'Tek bir 40 dk\'lık ders bloğu üretir VE kaydeder (Studio > Tekli Ders ile aynı agent). Sınıf 5-8 aralığında olmalı; 0 (Yaz Okulu) için bunun yerine plan_unit kullan.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        grade_level: { type: 'integer', description: 'Sınıf seviyesi (5-8)' },
+        unit_title: { type: 'string', description: 'Ünite/konu adı' },
+        duration: { type: 'integer', description: 'Dakika (varsayılan 40)' },
+        teacher_note: { type: 'string', description: 'Öğretmenin ek isteği/notu (opsiyonel)' },
+      },
+      required: ['grade_level', 'unit_title'],
+    },
+  },
+  {
+    name: 'plan_unit',
+    description:
+      'Otonom Ünite Modu\'nu çalıştırır: bir üniteyi/programı 40 dk\'lık bloklara böler ve istenen bloğu üretip kaydeder (3 ajanlı pipeline - Curriculum Planner, Content Generator, Pedagogical Critic). Yaz Okulu (1-4. sınıf karma) senaryoları için grade_level=0 kullan ve programı freeform_input alanına serbest metinle anlat (örn. gün/ders sayısı, tanışma dersi isteği).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        grade_level: { type: 'integer', description: '5-8 arası bir MEB sınıfı, veya Yaz Okulu/1-4. sınıf karma için 0' },
+        unit_title: { type: 'string', description: 'Ünite/program adı (freeform_input doluysa opsiyonel)' },
+        freeform_input: { type: 'string', description: 'Serbest metin girdi - AG-1 buradan sınıf/ünite/blok/bağlamı çıkarabilir' },
+        block_no: { type: 'integer', description: 'Kaçıncı 40 dk\'lık blok üretilsin (belirtilmezse ilk/varsayılan blok)' },
       },
     },
   },
   {
-    type: 'function',
-    function: {
-      name: 'generate_lesson',
-      description:
-        'Tek bir 40 dk\'lık ders bloğu üretir VE kaydeder (Studio > Tekli Ders ile aynı agent). Sınıf 5-8 aralığında olmalı; 0 (Yaz Okulu) için bunun yerine plan_unit kullan.',
-      parameters: {
-        type: 'object',
-        properties: {
-          grade_level: { type: 'integer', description: 'Sınıf seviyesi (5-8)' },
-          unit_title: { type: 'string', description: 'Ünite/konu adı' },
-          duration: { type: 'integer', description: 'Dakika (varsayılan 40)' },
-          teacher_note: { type: 'string', description: 'Öğretmenin ek isteği/notu (opsiyonel)' },
-        },
-        required: ['grade_level', 'unit_title'],
+    name: 'generate_material',
+    description: 'Kayıtlı bir dersin planına özel materyal üretir VE kaydeder (oyun, dinleme, görsel öneri veya worksheet).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        lesson_id: { type: 'string', description: 'Materyalin üretileceği dersin id\'si (list_lessons/generate_lesson\'dan elde edilir)' },
+        material_type: { type: 'string', enum: ['GAME', 'LISTENING', 'SLIDE', 'WORKSHEET'], description: 'Üretilecek materyal tipi' },
+        game_type: { type: 'string', enum: ['wheel', 'matching', 'word_search'], description: 'material_type=GAME ise oyun türü (varsayılan: matching)' },
       },
+      required: ['lesson_id', 'material_type'],
     },
   },
   {
-    type: 'function',
-    function: {
-      name: 'plan_unit',
-      description:
-        'Otonom Ünite Modu\'nu çalıştırır: bir üniteyi/programı 40 dk\'lık bloklara böler ve istenen bloğu üretip kaydeder (3 ajanlı pipeline - Curriculum Planner, Content Generator, Pedagogical Critic). Yaz Okulu (1-4. sınıf karma) senaryoları için grade_level=0 kullan ve programı freeform_input alanına serbest metinle anlat (örn. gün/ders sayısı, tanışma dersi isteği).',
-      parameters: {
-        type: 'object',
-        properties: {
-          grade_level: { type: 'integer', description: '5-8 arası bir MEB sınıfı, veya Yaz Okulu/1-4. sınıf karma için 0' },
-          unit_title: { type: 'string', description: 'Ünite/program adı (freeform_input doluysa opsiyonel)' },
-          freeform_input: { type: 'string', description: 'Serbest metin girdi - AG-1 buradan sınıf/ünite/blok/bağlamı çıkarabilir' },
-          block_no: { type: 'integer', description: 'Kaçıncı 40 dk\'lık blok üretilsin (belirtilmezse ilk/varsayılan blok)' },
-        },
-      },
+    name: 'delete_lesson',
+    description: 'Bir ders planını KALICI OLARAK siler. Yalnızca kullanıcı açıkça silme istediğinde çağır.',
+    input_schema: {
+      type: 'object',
+      properties: { lesson_id: { type: 'string', description: 'Silinecek dersin id\'si' } },
+      required: ['lesson_id'],
     },
   },
   {
-    type: 'function',
-    function: {
-      name: 'generate_material',
-      description: 'Kayıtlı bir dersin planına özel materyal üretir VE kaydeder (oyun, dinleme, görsel öneri veya worksheet).',
-      parameters: {
-        type: 'object',
-        properties: {
-          lesson_id: { type: 'string', description: 'Materyalin üretileceği dersin id\'si (list_lessons/generate_lesson\'dan elde edilir)' },
-          material_type: { type: 'string', enum: ['GAME', 'LISTENING', 'SLIDE', 'WORKSHEET'], description: 'Üretilecek materyal tipi' },
-          game_type: { type: 'string', enum: ['wheel', 'matching', 'word_search'], description: 'material_type=GAME ise oyun türü (varsayılan: matching)' },
-        },
-        required: ['lesson_id', 'material_type'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'delete_lesson',
-      description: 'Bir ders planını KALICI OLARAK siler. Yalnızca kullanıcı açıkça silme istediğinde çağır.',
-      parameters: {
-        type: 'object',
-        properties: { lesson_id: { type: 'string', description: 'Silinecek dersin id\'si' } },
-        required: ['lesson_id'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'delete_material',
-      description: 'Bir materyali KALICI OLARAK siler. Yalnızca kullanıcı açıkça silme istediğinde çağır.',
-      parameters: {
-        type: 'object',
-        properties: { material_id: { type: 'string', description: 'Silinecek materyalin id\'si' } },
-        required: ['material_id'],
-      },
+    name: 'delete_material',
+    description: 'Bir materyali KALICI OLARAK siler. Yalnızca kullanıcı açıkça silme istediğinde çağır.',
+    input_schema: {
+      type: 'object',
+      properties: { material_id: { type: 'string', description: 'Silinecek materyalin id\'si' } },
+      required: ['material_id'],
     },
   },
 ];

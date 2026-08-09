@@ -3,8 +3,9 @@
  * ---------------------------------------------------------------------------
  * `chat_messages` tablosu için veri erişim katmanı - Ana Sayfa'daki site
  * asistanının sohbet geçmişini kalıcı tutar (Supabase varsa veritabanında,
- * yoksa localStore ile demo modda). Satırlar, OpenAI'ın tool-calling mesaj
- * formatına (`agentEngine.js#runAssistantTurn`) birebir eşlenecek şekilde
+ * yoksa localStore ile demo modda). Satırlar, normalize edilmiş (OpenAI
+ * tarzı) tool-calling mesaj formatına (`agentEngine.js#runAssistantTurn`,
+ * içeride Claude'un tool_use şemasına çevrilir) birebir eşlenecek şekilde
  * tutulur.
  */
 
@@ -74,8 +75,8 @@ export async function clearHistory() {
 }
 
 /**
- * Bir DB satırını, OpenAI Chat Completions API'sinin beklediği mesaj
- * biçimine çevirir (bkz. agentEngine.js#runAssistantTurn).
+ * Bir DB satırını, agentEngine.js'in beklediği normalize edilmiş (OpenAI
+ * tarzı) mesaj biçimine çevirir (bkz. agentEngine.js#runAssistantTurn).
  * @param {ChatMessageRow} row
  * @returns {object}
  */
