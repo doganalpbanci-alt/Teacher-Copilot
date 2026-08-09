@@ -9,6 +9,7 @@ import { setHTML, qs, esc, toast, formatDate } from '../dom.js';
 import { config } from '../../config.js';
 import * as materials from '../../services/materialService.js';
 import * as lessons from '../../services/lessonService.js';
+import { openMaterialViewerModal } from '../materialGeneratorModal.js';
 
 export const meta = {
   title: 'Hub Materyal Bağlantısı',
@@ -94,10 +95,18 @@ export async function render(root) {
             )}</div>
           </div>
           <span class="muted">${formatDate(material.created_at)}</span>
+          <button class="btn btn--sm" type="button" data-open-material="${esc(material.id)}">👁️ Aç</button>
           <button class="btn btn--sm btn--danger" type="button" data-delete-material="${esc(material.id)}">Sil</button>
         </div>`
         )
         .join('');
+
+      container.querySelectorAll('[data-open-material]').forEach((button) =>
+        button.addEventListener('click', () => {
+          const material = list.find((m) => m.id === button.dataset.openMaterial);
+          if (material) openMaterialViewerModal(material);
+        })
+      );
 
       container.querySelectorAll('[data-delete-material]').forEach((button) =>
         button.addEventListener('click', async () => {

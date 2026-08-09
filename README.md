@@ -147,7 +147,7 @@ girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile t
 | 📁 **Müfredat & MEB Kitapları** | CSV/JSON yıllık plan içe aktarma ✅ · **PDF yıllık plan → Yıllık Plan Ayrıştırıcı agent** ✅ · PDF'ten tarayıcı içi metin ayıklama (pdf.js) ✅ |
 | 🪄 **Ders Planla (AI Studio)** | **Tekli Ders**: form ✅ · canlı JSON üretimi ✅ · zaman çizelgeli kart ✅ · kaydet ✅ · 4 materyal alt-üreticisi ✅ · boş kelime listesinde oyun üretim uyarısı ✅ — **Otonom Ünite Modu**: 3 aşamalı Multi-Agent Pipeline ✅ · canlı ajan akışı ✅ · self-correction ✅ · önbellekleme ✅ · 🔁 zorla yeniden üretim ✅ · son görüntülenen bloğu hatırlama ✅ · **🎈 Playful Summer School modu (1-4. sınıf karma yaz okulu)** ✅ |
 | 📚 **Geçmiş Ders Arşivi** | Listeleme, filtre, arama, satır içi düzenleme, feedback + puanlama ✅ |
-| 🎮 **Hub Materyal Bağlantısı** | Materyal listesi + payload üretimi + JSON dışa aktarım ✅ · satır silme ✅ · Hub API push ⏳ |
+| 🎮 **Hub Materyal Bağlantısı** | Materyal listesi + **👁️ Aç (oyun/sunum oynat, worksheet önizle+yazdır, dinleme metnini oku)** ✅ · payload üretimi + JSON dışa aktarım ✅ · satır silme ✅ · Hub API push ⏳ |
 
 ### 🪄 Pedagojik Ders Planlayıcı Agent Engine
 
@@ -292,7 +292,13 @@ kendi modalinde önizlenip `materials` tablosuna kaydedilebilir veya `.json` ola
 
 Materyal, ders henüz Supabase'e kaydedilmemişse `lesson_id: null` ile kaydedilir (bağlantısız);
 ders kaydedildikten sonra üretilen materyaller otomatik olarak o dersin `id`'sine bağlanır.
-Hub ekranındaki her satırda bir "Sil" butonu bulunur (onay penceresiyle, geri alınamaz).
+Hub ekranındaki her satırda bir "👁️ Aç" ve bir "Sil" butonu bulunur (silme, onay penceresiyle
+ve geri alınamaz). **"👁️ Aç"**, `materialGeneratorModal.js#openMaterialViewerModal` üzerinden
+o materyalin tipine uygun gerçek görüntüleyiciyi açar - oyunu/sunumu doğrudan iframe'de
+oynatır (+ "Tam Ekran Aç/Sun"), worksheet'i önizler ve yazdırır, dinleme metnini okur. Bu,
+kaydedildikten sonra bir materyalin JSON önizlemesinden başka hiçbir yerde tekrar
+AÇILAMADIĞI bir eksikliği kapatır - önceden yalnızca üretim anındaki geçici modalde
+görüntülenebiliyordu.
 
 **🧪 Materyal Denetçisi (deterministik QA + otomatik yeniden üretim):** `GAME`, `WORKSHEET`
 ve `SLIDE` üreticilerinin her biri, ders planları için AG-3'ün yaptığı denetimin materyal
