@@ -43,8 +43,8 @@ async function renderView(name) {
     item.classList.toggle('is-active', item.dataset.view === name)
   );
 
-  qs('#sidebar')?.classList.remove('is-open');
   root.innerHTML = '<div class="empty">Yükleniyor…</div>';
+  window.scrollTo(0, 0);
 
   try {
     await view.render(root);
@@ -62,10 +62,6 @@ function initNavigation() {
   );
 
   window.addEventListener('hashchange', () => renderView(currentViewName()));
-
-  qs('#sidebar-toggle')?.addEventListener('click', () =>
-    qs('#sidebar')?.classList.toggle('is-open')
-  );
 }
 
 function initConnectionBadge() {

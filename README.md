@@ -97,6 +97,33 @@ and variables → Actions** altına eklenirse build'e dahil edilir; eklenmezse u
 olarak demo modda (localStorage) çalışmaya devam eder. **OpenAI anahtarı bu workflow'a hiç
 girmez** — o, kullanıcı tarafından arayüzdeki "⚙️ API Ayarları" ile tarayıcıya girilir (BYOK).
 
+### 📱 PWA - telefona kurulum
+
+Uygulama `vite-plugin-pwa` ile bir Progressive Web App olarak paketlenir (`vite.config.js`);
+build sırasında bir `manifest.webmanifest` ve bir service worker (`sw.js`) üretilir. Service
+worker **yalnızca** build edilen statik uygulama kabuğunu (JS/CSS/HTML/ikonlar) önbelleğe alır -
+Supabase/OpenAI gibi çapraz-origin API çağrılarına hiç dokunmaz (Workbox varsayılanı zaten
+yalnızca same-origin GET isteklerini önbelleğe alır), bu yüzden gerçek zamanlı veri asla bayat
+bir önbellekten servis edilmez.
+
+**iPhone'da kurulum:** Safari'de siteyi açın → Paylaş (⬆️) → **"Ana Ekrana Ekle"**. Uygulama
+kendi ikonuyla (bkz. `public/icons/`, `🪄` markası) ve adres çubuğu olmadan (`display: standalone`)
+açılır. `apple-mobile-web-app-status-bar-style: black-translucent` içerik durum çubuğunun
+altına kadar uzanır - bu yüzden `base.css`'teki `--safe-top`/`--safe-bottom` (`env(safe-area-inset-*)`)
+değişkenleri topbar, alt sekme çubuğu ve modallerde çentik/home-indicator alanına çarpmayı önler.
+Android/Chrome'da tarayıcı `manifest.webmanifest`'i otomatik algılayıp bir kurulum istemi gösterir.
+
+### 📱 Mobil arayüz
+
+860px altındaki ekranlarda sol kenar çubuğu kaybolur, yerine `layout.css`'teki tek bir medya
+sorgusuyla `.sidebar` öğesinin kendisi ekranın altına sabitlenmiş bir **sekme çubuğuna**
+(bottom tab bar) dönüşür - simge + kısa etiket (`.nav-item__label-short`), 44px+ dokunma
+hedefleri, `env(safe-area-inset-bottom)` payı. Bu, çekmece/hamburger menüden daha standart bir
+telefon gezinme deseni olduğu için ayrı bir aç/kapa adımı gerektirmez. Aynı kırılma noktasında
+modaller ortada dar bir kutu yerine alttan açılan bir "sheet"e (iOS'ta tanıdık bir desen)
+dönüşür, topbar'daki alt başlık/ortam rozeti gibi ikincil bilgiler gizlenir, ve Hub'daki
+materyal satırları gibi yoğun bileşenler tek sütuna sarar.
+
 ---
 
 ## 🗂️ Proje yapısı

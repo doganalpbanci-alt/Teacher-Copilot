@@ -2,13 +2,24 @@
 <html lang="tr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>AI Lesson Studio &amp; Copilot</title>
     <meta
       name="description"
       content="Ders planlama ve materyal üretim asistanı - MEB müfredatı uyumlu."
     />
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🪄</text></svg>" />
+    <meta name="theme-color" content="#0f1420" />
+
+    <!-- PWA: iPhone/iPad "Ana Ekrana Ekle" için Apple'a özgü etiketler.
+         (Modern Android/Chrome zaten manifest.webmanifest'i kullanır - onu
+         vite-plugin-pwa build sırasında otomatik ekler, bkz. vite.config.js.) -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Lesson Studio" />
+    <link rel="apple-touch-icon" href="%BASE_URL%icons/apple-touch-icon-180.png" />
+
+    <link rel="icon" type="image/png" href="%BASE_URL%icons/favicon-32.png" />
     <link rel="stylesheet" href="/src/styles/main.css" />
   </head>
   <body>
@@ -26,23 +37,38 @@
         <nav class="sidebar__nav" aria-label="Ana menü">
           <button class="nav-item is-active" data-view="home" type="button">
             <span class="nav-item__icon">🏠</span>
-            <span class="nav-item__label">Ana Sayfa</span>
+            <span class="nav-item__label">
+              <span class="nav-item__label-full">Ana Sayfa</span>
+              <span class="nav-item__label-short">Ana Sayfa</span>
+            </span>
           </button>
           <button class="nav-item" data-view="curriculum" type="button">
             <span class="nav-item__icon">📁</span>
-            <span class="nav-item__label">Müfredat &amp; MEB Kitapları</span>
+            <span class="nav-item__label">
+              <span class="nav-item__label-full">Müfredat &amp; MEB Kitapları</span>
+              <span class="nav-item__label-short">Müfredat</span>
+            </span>
           </button>
           <button class="nav-item" data-view="studio" type="button">
             <span class="nav-item__icon">🪄</span>
-            <span class="nav-item__label">Ders Planla (AI Studio)</span>
+            <span class="nav-item__label">
+              <span class="nav-item__label-full">Ders Planla (AI Studio)</span>
+              <span class="nav-item__label-short">Planla</span>
+            </span>
           </button>
           <button class="nav-item" data-view="archive" type="button">
             <span class="nav-item__icon">📚</span>
-            <span class="nav-item__label">Geçmiş Ders Arşivi</span>
+            <span class="nav-item__label">
+              <span class="nav-item__label-full">Geçmiş Ders Arşivi</span>
+              <span class="nav-item__label-short">Arşiv</span>
+            </span>
           </button>
           <button class="nav-item" data-view="hub" type="button">
             <span class="nav-item__icon">🎮</span>
-            <span class="nav-item__label">Hub Materyal Bağlantısı</span>
+            <span class="nav-item__label">
+              <span class="nav-item__label-full">Hub Materyal Bağlantısı</span>
+              <span class="nav-item__label-short">Hub</span>
+            </span>
           </button>
         </nav>
 
@@ -51,21 +77,13 @@
             <span class="conn-badge__dot"></span>
             <span class="conn-badge__text">Bağlantı kontrol ediliyor…</span>
           </div>
-          <small class="sidebar__version">v0.1.0 · iskelet sürüm</small>
+          <small class="sidebar__version">v0.1.0</small>
         </div>
       </aside>
 
       <!-- ================= MAIN ================= -->
       <div class="main">
         <header class="topbar">
-          <button
-            class="icon-btn topbar__menu"
-            id="sidebar-toggle"
-            type="button"
-            aria-label="Menüyü aç/kapat"
-          >
-            ☰
-          </button>
           <div class="topbar__titles">
             <h1 class="topbar__title" id="view-title">Ana Sayfa</h1>
             <p class="topbar__subtitle" id="view-subtitle">
@@ -74,7 +92,10 @@
           </div>
           <div class="topbar__actions">
             <span class="pill" id="env-pill">Ortam: —</span>
-            <button class="btn btn--sm" id="btn-api-settings" type="button">⚙️ API Ayarları</button>
+            <button class="btn btn--sm" id="btn-api-settings" type="button">
+              <span aria-hidden="true">⚙️</span>
+              <span class="btn-api-settings__label">API Ayarları</span>
+            </button>
           </div>
         </header>
 

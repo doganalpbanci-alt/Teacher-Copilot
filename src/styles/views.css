@@ -333,3 +333,29 @@
   overflow: auto;
   white-space: pre;
 }
+
+/* ============================ MOBİL ============================ */
+@media (max-width: 640px) {
+  .filters {
+    grid-template-columns: 1fr;
+  }
+
+  /* Ham JSON parçası küçük ekranda karışıklık yaratır ve zaten "Aç"
+     butonuyla gerçek içerik görüntülenebiliyor - mobilde gizle. */
+  .material-row {
+    flex-wrap: wrap;
+  }
+
+  .material-row__desc {
+    display: none;
+  }
+
+  .material-row__body {
+    flex-basis: 100%;
+    order: 1;
+  }
+
+  .material-row__type {
+    width: auto;
+  }
+}

@@ -21,7 +21,8 @@
   --c-danger: #ff6b81;
 
   /* Ölçüler */
-  --sidebar-w: 268px;
+  --sidebar-w: 260px;
+  --bottom-nav-h: 60px;
   --radius-sm: 8px;
   --radius: 14px;
   --radius-lg: 20px;
@@ -40,6 +41,16 @@
   --font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
 
   --transition: 160ms ease;
+
+  /* iPhone çentik/home-indicator payı - PWA'da tarayıcı çubuğu olmadığı için
+     içerik doğrudan bu güvenli alanlara çarpabilir (bkz. index.html
+     viewport-fit=cover + apple-mobile-web-app-status-bar-style). Tarayıcı
+     desteklemiyorsa (çoğu masaüstü) env() 0 döner, bu yüzden her yerde
+     zararsızdır. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
 }
 
 /* Açık tema (sistem tercihi) */
