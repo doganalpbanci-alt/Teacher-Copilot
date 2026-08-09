@@ -12,9 +12,9 @@ function steps(mode) {
     { key: 'warm_up', icon: '🔥', label: 'Warm-Up' },
     { key: 'presentation', icon: '🎯', label: 'Presentation' },
     { key: 'practice', icon: '🎧', label: 'Practice' },
-    mode === 'summer_school'
-      ? { key: 'production_lgs', icon: '🎨', label: 'Ana Etkinlik' }
-      : { key: 'production_lgs', icon: '📝', label: 'Production (LGS)' },
+    mode === 'lgs_mastery'
+      ? { key: 'production_lgs', icon: '📝', label: 'Production (LGS)' }
+      : { key: 'production_lgs', icon: '🎨', label: 'Ana Etkinlik' },
     { key: 'wrap_up_hub', icon: '🎮', label: 'Wrap-Up & Hub' },
   ];
 }
@@ -148,9 +148,9 @@ function buildLines(stepKey, data, mode) {
 
     case 'production_lgs':
       return data.lgs_questions.map((question, index) =>
-        mode === 'summer_school'
-          ? `<strong>Adım ${index + 1}:</strong> ${esc(question).replaceAll('\n', '<br/>')}`
-          : `<strong>Soru ${index + 1}:</strong> ${esc(question).replaceAll('\n', '<br/>')}`
+        mode === 'lgs_mastery'
+          ? `<strong>Soru ${index + 1}:</strong> ${esc(question).replaceAll('\n', '<br/>')}`
+          : `<strong>Adım ${index + 1}:</strong> ${esc(question).replaceAll('\n', '<br/>')}`
       );
 
     case 'wrap_up_hub':

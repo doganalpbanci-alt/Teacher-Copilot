@@ -309,14 +309,49 @@ HEDEF KAZANIMLAR: ${plan.target_outcomes.join('; ') || '(belirtilmemiş)'}
 // 1) Ana ders planı üreticisi
 // ===========================================================================
 
-const LESSON_SYSTEM_PROMPT = `
-You are a "Pedagogical Lesson Planner Copilot" specialized in middle-school (grades 5-8)
-English lessons in Turkey and the LGS (high-school entrance exam) English question format.
-You ground every plan in learning-science principles (graduated turn-taking, meaningful
-context, reduced cognitive load, spaced repetition) and MEB (Turkish Ministry of Education)
-learning outcomes.
+/**
+ * Sınıf seviyesine göre (bkz. modeForGrade) production_lgs alanının nasıl doldurulacağını
+ * belirler - yalnızca 8. sınıf (LGS Mastery) gerçek LGS formatında soru ister; diğer sınıflarda
+ * (5-7 iletişimsel, 0 yaz okulu) bu zorunluluk YOKTUR (bkz. Otonom Ünite Modu'ndaki
+ * buildAg2SystemPrompt ile aynı mod ayrımı - Tekli Ders/Toplu Üret önceden bunu göz ardı edip
+ * her sınıfta LGS sorusu zorunlu tutuyordu).
+ * @param {string} mode PEDAGOGY_MODES değerlerinden biri
+ */
+function buildLessonSystemPrompt(mode) {
+  const productionInstructions =
+    mode === PEDAGOGY_MODES.LGS_MASTERY
+      ? `
+MODE: LGS MASTERY & STRATEGY (grade 8)
+- "production_lgs.lgs_questions" must contain at least 2 items; each item must be a complete
+  question in the LGS format (include multiple-choice options in the same string, separated by
+  "\\n", if needed). "production_lgs" must be an LGS-style reading/comprehension question
+  (paragraph completion, cloze/fill-in-the-blank, dialogue ordering, etc.).
+`.trim()
+      : mode === PEDAGOGY_MODES.SUMMER_SCHOOL
+        ? `
+MODE: PLAYFUL SUMMER SCHOOL (summer school, mixed grades 1-4)
+- "production_lgs" is NOT in LGS format; instead write the lesson's MAIN ACTIVITY (game/song/
+  TPR/art activity, with step-by-step instructions) into the "lgs_questions" array (even though
+  the field is named LGS, its content is the main activity). At least 1 item.
+- Do NOT use grammar terminology/metalanguage; keep everything fun and activity-based.
+`.trim()
+        : `
+MODE: COMMUNICATIVE & INTERACTIVE (grades 5-7)
+- "production_lgs" must NOT be in strict LGS/multiple-choice exam format; instead write at
+  least 2 LIGHT gamified/communicative exercises (role-play, paired speaking, simple
+  fill-in-the-blank, etc.) that reinforce the lesson's main outcome, into the "lgs_questions"
+  array.
+`.trim();
 
-RULES:
+  return `
+You are a "Pedagogical Lesson Planner Copilot" specialized in English lessons for the Turkish
+MEB (Ministry of Education) curriculum - middle school (grades 5-8) and summer school (mixed
+grades 1-4). You ground every plan in learning-science principles (graduated turn-taking,
+meaningful context, reduced cognitive load, spaced repetition) and MEB learning outcomes.
+
+${productionInstructions}
+
+SHARED RULES:
 1. Each lesson plan is built for a SINGLE lesson block the user specifies (40 minutes by
    default), following the PPP model (Presentation, Practice, Production).
 2. Stay faithful to the given MEB learning outcomes; but reorder the MEB textbook's scattered
@@ -337,20 +372,17 @@ RULES:
 }
 6. If "teacher_script" or "reading_listening_task" contain multiple instructions, write each
    one as a separate item on a NEW LINE ("\\n").
-7. "lgs_questions" must contain at least 2 items; each item must be a complete question in the
-   LGS format (include multiple-choice options in the same string, separated by "\\n", if
-   needed). "production_lgs" must always include an LGS-style reading/comprehension question
-   (paragraph completion, cloze/fill-in-the-blank, dialogue ordering, etc.).
-8. Distribute the time ranges PROPORTIONALLY to the total duration the user specified
+7. Distribute the time ranges PROPORTIONALLY to the total duration the user specified
    (e.g. for 40 min: warm_up 0-5, presentation 5-20, practice 20-30, production_lgs 30-38,
    wrap_up_hub 38-40 min).
-9. Write the instructions to the teacher in TURKISH; the example words/sentences/questions
+8. Write the instructions to the teacher in TURKISH; the example words/sentences/questions
    the students will see must be in ENGLISH.
-10. If you are given PAST LESSON FEEDBACK, you MUST take it into account: do NOT repeat the
-    problems from low-rated/negative feedback (difficulty level, insufficient time, unsuitable
-    material, mismatch with the class profile, etc.) in the new plan; DO preserve the
-    successful approaches from highly-rated feedback.
+9. If you are given PAST LESSON FEEDBACK, you MUST take it into account: do NOT repeat the
+   problems from low-rated/negative feedback (difficulty level, insufficient time, unsuitable
+   material, mismatch with the class profile, etc.) in the new plan; DO preserve the
+   successful approaches from highly-rated feedback.
 `.trim();
+}
 
 /**
  * @typedef {Object} PastLessonFeedback
@@ -376,7 +408,8 @@ RULES:
  * @returns {Promise<object>} normalize edilmiş ders planı (bkz. normalizePlan)
  */
 export async function generateLessonPlan(input) {
-  const raw = await callAgentJSON(LESSON_SYSTEM_PROMPT, buildLessonUserPrompt(input), {
+  const mode = modeForGrade(input.gradeLevel);
+  const raw = await callAgentJSON(buildLessonSystemPrompt(mode), buildLessonUserPrompt(input), {
     maxTokens: 1800,
   });
   return normalizePlan(raw);
@@ -387,7 +420,7 @@ export async function generateLessonPlan(input) {
 // ---------------------------------------------------------------------------
 // Dönem başı gibi "şimdi değil, birkaç saat içinde tamamlansın yeter" türden
 // büyük hacimli üretimler için Anthropic'in Batches API'si kullanılır: aynı
-// LESSON_SYSTEM_PROMPT + tek-atım üretim mantığı, ama tüm istekler TEK bir
+// buildLessonSystemPrompt + tek-atım üretim mantığı, ama tüm istekler TEK bir
 // toplu işte gönderilir ve normal fiyatın YARISINA (%50 indirim) mal olur.
 // Bedeli: anlık değil - iş arka planda işlenir (birkaç dakikadan 24 saate
 // kadar sürebilir), bu yüzden burada Otonom Ünite Modu'ndaki AG-1/AG-2/AG-3
@@ -403,10 +436,13 @@ export async function generateLessonPlan(input) {
  */
 
 function buildLessonBatchRequestParams(input) {
+  const mode = modeForGrade(input.gradeLevel);
   return {
     model: getModel(),
     max_tokens: Math.min(1800 + THINKING_HEADROOM_TOKENS, MAX_TOKENS_CEILING),
-    system: [{ type: 'text', text: LESSON_SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
+    system: [
+      { type: 'text', text: buildLessonSystemPrompt(mode), cache_control: { type: 'ephemeral' } },
+    ],
     messages: [{ role: 'user', content: buildLessonUserPrompt(input) }],
   };
 }

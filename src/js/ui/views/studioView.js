@@ -8,7 +8,7 @@
 
 import { setHTML, qs, esc, toast } from '../dom.js';
 import { downloadJSON, slugify } from '../../utils/download.js';
-import { generateLessonPlan } from '../../agentEngine.js';
+import { generateLessonPlan, modeForGrade } from '../../agentEngine.js';
 import { hasApiKey } from '../../services/apiKeyStore.js';
 import { openApiSettingsModal } from '../apiSettingsModal.js';
 import { renderLessonCardHTML } from '../lessonCard.js';
@@ -153,7 +153,7 @@ export async function render(root) {
       });
 
       lastPlan = plan;
-      lastMeta = { gradeLevel, unitTitle, duration };
+      lastMeta = { gradeLevel, unitTitle, duration, mode: modeForGrade(gradeLevel) };
       lastSavedLessonId = null;
       renderPlan();
       toast(
