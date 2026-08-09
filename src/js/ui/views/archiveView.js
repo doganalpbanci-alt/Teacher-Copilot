@@ -8,7 +8,7 @@
  */
 
 import { setHTML, qs, esc, toast, formatDate } from '../dom.js';
-import { normalizePlan } from '../../agentEngine.js';
+import { normalizePlan, modeForGrade } from '../../agentEngine.js';
 import { renderTimelineHTML } from '../lessonCard.js';
 import { renderLessonEditFormHTML, readLessonEditForm } from '../lessonEditForm.js';
 import * as lessons from '../../services/lessonService.js';
@@ -180,7 +180,7 @@ export async function render(root) {
     const plan = normalizePlan(lesson.presentation_flow || {});
     container.innerHTML = `
       <div class="stack">
-        ${renderTimelineHTML(plan)}
+        ${renderTimelineHTML(plan, modeForGrade(lesson.grade_level))}
         <div class="form-actions">
           <button class="btn btn--primary" type="button" data-edit-mode>✏️ Düzenle</button>
         </div>
