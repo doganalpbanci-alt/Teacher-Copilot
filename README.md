@@ -173,7 +173,7 @@ materyal satırları gibi yoğun bileşenler tek sütuna sarar.
 | 🏠 **Ana Sayfa** | Kalıcı hafızalı, tool-calling destekli site asistanı ✅ - varsayılan açılış ekranı |
 | 📁 **Müfredat & MEB Kitapları** | CSV/JSON yıllık plan içe aktarma ✅ · **PDF yıllık plan → Yıllık Plan Ayrıştırıcı agent** ✅ · PDF'ten tarayıcı içi metin ayıklama (pdf.js) ✅ |
 | 🪄 **Ders Planla (AI Studio)** | **Tekli Ders**: form ✅ · canlı JSON üretimi ✅ · zaman çizelgeli kart ✅ · kaydet ✅ · 4 materyal alt-üreticisi ✅ · boş kelime listesinde oyun üretim uyarısı ✅ — **Otonom Ünite Modu**: 3 aşamalı Multi-Agent Pipeline ✅ · canlı ajan akışı ✅ · self-correction ✅ · önbellekleme ✅ · 🔁 zorla yeniden üretim ✅ · son görüntülenen bloğu hatırlama ✅ · **🎈 Playful Summer School modu (1-4. sınıf karma yaz okulu)** ✅ |
-| 📚 **Geçmiş Ders Arşivi** | Listeleme, filtre, arama, satır içi düzenleme, feedback + puanlama ✅ |
+| 📚 **Geçmiş Ders Arşivi** | Listeleme, filtre, arama, satır içi düzenleme, feedback + puanlama ✅ · **⬇️ tek ders / 📦 tüm dersler paketini .zip olarak indir** ✅ |
 | 🎮 **Hub Materyal Bağlantısı** | Materyal listesi + **👁️ Aç (oyun/sunum oynat, worksheet önizle+yazdır, dinleme metnini oku)** ✅ · payload üretimi + JSON dışa aktarım ✅ · satır silme ✅ · Hub API push ⏳ |
 
 ### 🪄 Pedagojik Ders Planlayıcı Agent Engine
@@ -368,6 +368,24 @@ boş listeyle üretim yapabilir ama öğretmen bunun farkında olur.
 **Oyun/sunum kodu güvenliği:** Üretilen HTML/JS, `sandbox="allow-scripts"` (allow-same-origin
 OLMADAN) bir `<iframe>` içinde çalıştırılır - opak origin sayesinde sayfanın `localStorage`'ına
 (OpenAI anahtarı dahil) veya üst pencereye erişemez.
+
+### 📦 Ders paketini indirme (.zip)
+
+**Geçmiş Ders Arşivi**'nde her ders kartında bir **"⬇️ İndir"** butonu, filtre kutusunun
+yanında da tüm listelenen dersleri tek seferde indiren bir **"📦 Tüm Dersleri İndir (ZIP)"**
+butonu bulunur (`services/exportService.js`). Paket, ders başına:
+- ders planını akıllı tahtada/kağıtta doğrudan kullanılabilecek, tek başına açılan bir
+  `ders-plani-*.html` belgesine (`utils/packageExport.js#lessonPlanPrintHTML`),
+- o derse bağlı HER materyali kendi dosyasına
+
+dönüştürür - `GAME`/`SLIDE` zaten kendi kendine yeten bir HTML belgesi olduğundan **çift
+tıklanınca offline doğrudan çalışır** (bkz. `agentEngine.js`); `WORKSHEET`/`LISTENING` için
+burada bir yazdırma şablonu üretilir. Birden çok ders indirilirse her biri kendi numaralı alt
+klasöründe yer alır. **Neden .zip, .rar değil:** `.rar` kapalı kaynaklı bir formattır,
+tarayıcıda (veya Node'da harici bir binary olmadan) yazan özgür bir kütüphane yoktur; `.zip`
+ise açık bir standarttır ve Windows/Mac/iOS/Android'in hepsinde ek bir uygulama kurmadan
+doğrudan açılır - aynı amacı (tek dosyada toplu indirme) eksiksiz karşılar. Zip'leme tamamen
+istemci tarafında (`jszip`) yapılır, hiçbir dosya bir sunucuya yüklenmez.
 
 ### 📄 PDF Metin Ayıklama
 

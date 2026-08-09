@@ -12,6 +12,7 @@ import { normalizePlan } from '../../agentEngine.js';
 import { renderTimelineHTML } from '../lessonCard.js';
 import { renderLessonEditFormHTML, readLessonEditForm } from '../lessonEditForm.js';
 import * as lessons from '../../services/lessonService.js';
+import { downloadLessonZip, downloadLessonsZip } from '../../services/exportService.js';
 
 export const meta = {
   title: 'Geçmiş Ders Arşivi',
@@ -36,6 +37,28 @@ export async function render(root) {
     grade.value = '';
     rating.value = '';
     refresh();
+  });
+
+  qs('#archive-download-all', root).addEventListener('click', async (event) => {
+    if (!currentLessons.length) {
+      toast('İndirilecek ders yok.', 'error');
+      return;
+    }
+    const button = event.currentTarget;
+    const originalText = button.textContent;
+    button.disabled = true;
+    try {
+      await downloadLessonsZip(currentLessons, (done, total) => {
+        button.textContent = `⏳ Hazırlanıyor… (${done}/${total})`;
+      });
+      toast(`${currentLessons.length} ders, planları ve materyalleriyle birlikte ZIP olarak indirildi.`, 'success');
+    } catch (error) {
+      console.error(error);
+      toast(`Paket hazırlanamadı: ${error.message}`, 'error');
+    } finally {
+      button.disabled = false;
+      button.textContent = originalText;
+    }
   });
 
   await refresh();
@@ -118,6 +141,26 @@ export async function render(root) {
       })
     );
 
+    // Paketi indir (ders planı + tüm bağlı materyaller, tek .zip)
+    scope.querySelectorAll('[data-download-lesson]').forEach((button) =>
+      button.addEventListener('click', async () => {
+        const lesson = currentLessons.find((item) => item.id === button.dataset.downloadLesson);
+        if (!lesson) return;
+        const originalText = button.textContent;
+        button.disabled = true;
+        button.textContent = '⏳ Hazırlanıyor…';
+        try {
+          await downloadLessonZip(lesson);
+        } catch (error) {
+          console.error(error);
+          toast(`Paket hazırlanamadı: ${error.message}`, 'error');
+        } finally {
+          button.disabled = false;
+          button.textContent = originalText;
+        }
+      })
+    );
+
     // Silme
     scope.querySelectorAll('[data-delete]').forEach((button) =>
       button.addEventListener('click', async () => {
@@ -185,6 +228,7 @@ function lessonCardShell(lesson) {
       <div class="row">
         <div class="lesson-card__title">${esc(lesson.title)}</div>
         <span class="spacer"></span>
+        <button class="btn btn--sm" type="button" data-download-lesson="${esc(lesson.id)}" title="Ders planı + materyalleri .zip olarak indir">⬇️ İndir</button>
         <button class="btn btn--sm" type="button" data-toggle-expand>🔍 Detaylar / Düzenle</button>
       </div>
 
@@ -243,6 +287,9 @@ function template() {
           <h2 class="card__title">🔎 Filtreler</h2>
           <p class="card__desc" id="archive-count">—</p>
         </div>
+        <button class="btn btn--primary" type="button" id="archive-download-all" title="Aşağıdaki filtreye uyan tüm dersleri, planları + materyalleriyle birlikte tek bir .zip paketinde indir">
+          📦 Tüm Dersleri İndir (ZIP)
+        </button>
       </div>
 
       <div class="filters">
