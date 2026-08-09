@@ -29,6 +29,7 @@ import * as chat from '../../services/chatService.js';
 import * as curriculum from '../../services/curriculumService.js';
 import * as lessons from '../../services/lessonService.js';
 import * as materials from '../../services/materialService.js';
+import { autoGenerateSlideForLesson } from '../../services/autoMaterialService.js';
 
 export const meta = {
   title: 'Ana Sayfa',
@@ -247,23 +248,36 @@ const TOOL_EXECUTORS = {
       maxRevisions: 2,
     });
 
-    const savedId = result.fromCache
-      ? result.cachedLessonId
-      : (
-          await lessons.createLesson({
-            title: result.plan.title,
-            grade_level: result.gradeLevel,
-            unit_title: result.unitTitle,
-            block_no: result.targetBlockNo,
-            duration: 40,
-            presentation_flow: result.plan,
-            listening_script: result.plan.practice.reading_listening_task || null,
-            game_data: { recommended_hub_game: result.plan.wrap_up_hub.recommended_hub_game || null },
-          })
-        ).id;
+    let slideNote = '';
+    let savedId;
+    if (result.fromCache) {
+      savedId = result.cachedLessonId;
+    } else {
+      const saved = await lessons.createLesson({
+        title: result.plan.title,
+        grade_level: result.gradeLevel,
+        unit_title: result.unitTitle,
+        block_no: result.targetBlockNo,
+        duration: 40,
+        presentation_flow: result.plan,
+        listening_script: result.plan.practice.reading_listening_task || null,
+        game_data: { recommended_hub_game: result.plan.wrap_up_hub.recommended_hub_game || null },
+      });
+      savedId = saved.id;
+
+      // Yaz Okulu modunda her dersin script'i zaten bir slayt akışı vaat
+      // ediyor - öğretmen ayrıca istemesin diye sunum burada otomatik üretilir.
+      try {
+        const slide = await autoGenerateSlideForLesson({ lessonId: savedId, plan: result.plan, gradeLevel: result.gradeLevel });
+        if (slide) slideNote = ' + ders sunumu otomatik üretildi';
+      } catch (slideError) {
+        console.error(slideError);
+        slideNote = ' (⚠️ ders sunumu otomatik üretilemedi, "Ders Sunumu Üret" ile elle deneyebilirsiniz)';
+      }
+    }
 
     return {
-      summary: `✅ "${result.unitTitle}" · ${result.targetBlockNo}. Ders üretildi ve kaydedildi${
+      summary: `✅ "${result.unitTitle}" · ${result.targetBlockNo}. Ders üretildi ve kaydedildi${slideNote}${
         result.critique ? ` (Pedagoji Puanı: ${result.critique.score}/100)` : result.fromCache ? ' (önbellekten)' : ''
       }.`,
       lesson_id: savedId,
