@@ -18,6 +18,20 @@ export function downloadJSON(data, filename = 'export.json') {
 }
 
 /**
+ * Herhangi bir Blob'u (örn. JSZip çıktısı) kullanıcının bilgisayarına indirir.
+ * @param {Blob} blob
+ * @param {string} filename
+ */
+export function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+/**
  * Serbest metni, güvenli bir dosya adı parçasına indirger.
  * @param {string} text
  * @param {string} [fallback]
