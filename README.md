@@ -337,7 +337,11 @@ güvenilir, deterministik kurallarla:
 - **Worksheet:** Toplam madde sayısı bir sayfayı gerçekten dolduracak kadar (en az 12) mı +
   kağıtta karşılığı olmayan bir yönerge kalıbı ("çizgiyle eşleştir", "resmi boya" vb.) var mı.
 - **Sunum:** Hedef kelime sayısına göre yeterli slayt derinliği var mı + CSS `gradient`
-  kullanımı (estetik zenginlik) + klavye ok tuşlarıyla gezinme var mı.
+  kullanımı (estetik zenginlik) + klavye ok tuşlarıyla gezinme var mı + bir CSS "özgüllük
+  tuzağı" var mı (bir slayt türünün kendi iç düzeni - örn. kelime ızgarası için
+  `display: grid` - slaytı göster/gizle eden `.slide.active` kuralı tarafından sessizce
+  ezilip HİÇ uygulanmaması; geçmişte gerçekten yaşanmış, "Sayılar" gibi çok kelimeli
+  derslerde ızgarayı kıran bir hata).
 
 Sorun bulunursa, TESPİT EDİLEN SOMUT sorun modele geri beslenerek materyal en fazla 3
 denemeye kadar otomatik olarak yeniden üretilir - öğretmen elle "Yeniden Üret"e basmadan
@@ -345,6 +349,19 @@ denemeye kadar otomatik olarak yeniden üretilir - öğretmen elle "Yeniden Üre
 Denetçisi kontrolünden geçti" / "⚠️ ... hâlâ şu sorunları işaretledi" rozetiyle gösterilir
 (bkz. `agentEngine.js` içindeki `validateGameHtml` / `validateSlideHtml` /
 `generateWorksheet`'in denetim mantığı, ve `materialGeneratorModal.js#qaBadgeHTML`).
+
+Hedef kelime sayısı 8'i geçen derslerde (örn. 1-20 arası sayılar), sunum üreticisi HER
+kelimeye ayrı slayt ayırmaz (dersi gereksiz uzatır) - bunun yerine kelimeleri 5'erli gruplar
+halinde slaytlara böler (bkz. `generateSlidePresentation` içindeki `useGroups`/`GROUP_SIZE`
+mantığı).
+
+**🤖 Otomatik sunum üretimi (Yaz Okulu modu):** Playful Summer School modundaki (grade_level
+0) bir dersin script'i zaten "🖼️ Slayt X: ..." referanslarıyla bir sunum akışı VAAT ediyor -
+bu yüzden bu moddaki bir ders kaydedildiğinde (Otonom Ünite Modu'nda veya Ana Sayfa
+asistanının `plan_unit` aracıyla), sunum ÖĞRETMEN AYRICA İSTEMEDEN otomatik üretilip derse
+bağlanır (bkz. `services/autoMaterialService.js#autoGenerateSlideForLesson`). LGS
+Mastery/Communicative modlarında script bu şekilde slayt akışına göre yazılmadığından, orada
+sunum hâlâ isteğe bağlı (manuel buton) kalır - gereksiz bir OpenAI çağrısına yol açmamak için.
 
 **📝 Worksheet Üret:** Ders planına özel (hedef kelimeler/kazanımlar) bir çalışma kağıdı
 üretir; önizleme modalında "🖨️ Yazdır" butonu, sayfanın kendi görünümünü bozmadan gizli bir

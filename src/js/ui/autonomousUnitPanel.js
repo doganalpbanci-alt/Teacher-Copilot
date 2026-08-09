@@ -28,6 +28,7 @@ import {
 } from './materialGeneratorModal.js';
 import * as curriculum from '../services/curriculumService.js';
 import * as lessons from '../services/lessonService.js';
+import { autoGenerateSlideForLesson } from '../services/autoMaterialService.js';
 
 /**
  * 0, gerçek bir MEB sınıf seviyesi değil; "Yaz Okulu / 1-4. Sınıf Karma Grup"
@@ -325,9 +326,23 @@ export function mountAutonomousUnitPanel(root) {
             game_data: { recommended_hub_game: plan.wrap_up_hub.recommended_hub_game || null },
           });
           savedLessonIdByBlock.set(targetBlockNo, saved.id);
+
+          // Yaz Okulu (Playful Summer School) modunda her dersin script'i zaten
+          // bir slayt akışı vaat ediyor - öğretmen ayrıca hatırlayıp butona
+          // basmasın diye sunum burada otomatik üretilip derse bağlanır.
+          let slideNote = '';
+          try {
+            saveBtn.textContent = '⏳ Sunum hazırlanıyor…';
+            const slide = await autoGenerateSlideForLesson({ lessonId: saved.id, plan, gradeLevel });
+            if (slide) slideNote = ' + ders sunumu otomatik üretildi';
+          } catch (slideError) {
+            console.error(slideError);
+            toast(`Ders kaydedildi ama sunum otomatik üretilemedi: ${slideError.message}. "🖼️ Ders Sunumu Üret" ile elle deneyebilirsiniz.`, 'error');
+          }
+
           saveBtn.textContent = '✅ Kaydedildi';
           saveBtn.classList.add('is-saved');
-          toast(`"${saved.title}" Supabase'e kaydedildi.`, 'success');
+          toast(`"${saved.title}" Supabase'e kaydedildi${slideNote}.`, 'success');
         } catch (error) {
           console.error(error);
           toast(`Kaydedilemedi: ${error.message}`, 'error');

@@ -1246,16 +1246,26 @@ KURALLAR:
 3. ZORUNLU SLAYT YAPISI - her biri ayrı, tam ekran bir <section class="slide">:
    a) TAM OLARAK 1 BAŞLIK SLAYTI: ders başlığını büyük, renkli, emoji'li şekilde
       göster; altında hedef kelime sayısı gibi kısa bir alt başlık olabilir.
-   b) HER hedef kelime için AYRI BİR SLAYT (kelime sayısı kadar slayt): kelimeyi
-      ÇOK BÜYÜK fontla (en az 64px), yanında/üstünde o kelimeye uygun BÜYÜK bir
-      emoji, altında basit bir örnek cümle (İngilizce) ve o cümlenin Türkçe
-      karşılığı gösterilmeli. Sayfa boş/yarım hissettirmemeli.
+   b) HEDEF KELİMELER İÇİN SLAYT(LAR) - kullanıcı mesajında SANA TAM OLARAK
+      kaç kelime slaytı gerektiği ve bunların tek tek mi yoksa gruplar halinde
+      mi gösterileceği SÖYLENECEK, o talimata harfiyen uy:
+      - Az kelime varsa (tipik: ≤8): HER kelime için AYRI BİR SLAYT - kelimeyi
+        ÇOK BÜYÜK fontla (en az 64px), yanında/üstünde o kelimeye uygun BÜYÜK
+        bir emoji, altında basit bir örnek cümle (İngilizce) ve Türkçe
+        karşılığı gösterilmeli.
+      - Çok kelime varsa (tipik: >8, örn. 1-20 arası sayılar): HER kelimeye
+        ayrı slayt AYIRMA (dersi gereksiz uzatır ve akıllı tahtada sıkıcı
+        olur) - bunun yerine kelimeleri küçük gruplar halinde (kullanıcı
+        mesajındaki grup büyüklüğüne göre) slaytlara böl, her grup slaytında
+        o gruptaki TÜM kelimeleri büyük punto ve emoji ile birlikte bir
+        ızgara (grid) düzeninde göster.
+      Sayfa boş/yarım hissettirmemeli.
    c) EĞER dilbilgisi noktası (grammar_point) doluysa: o kalıbı büyük punto ve
       örnek cümlelerle gösteren 1 EK slayt ekle. Boşsa bu slaytı hiç ekleme.
    d) TAM OLARAK 1 KAPANIŞ/ETKİNLİK SLAYTI: dersin ana etkinliğine geçişi
       duyuran, görsel olarak zengin bir slayt (örn. "Şimdi sıra sizde! 🎉").
-   "slide_count" alanına toplam slayt sayısını yaz - bu sayı EN AZ (hedef kelime
-   sayısı + 2) olmalıdır (başlık + kapanış + her kelime için 1).
+   "slide_count" alanına toplam slayt sayısını yaz - kullanıcı mesajında
+   belirtilen minimum slayt sayısına eşit veya fazla olmalıdır.
 4. GÖRSEL TASARIM ZORUNLU (düz beyaz sayfada sade siyah yazı KABUL EDİLMEZ):
    - Her slaytın CSS "gradient" (linear-gradient veya radial-gradient) arkaplanı
      olsun; slayt türüne göre farklı, canlı ama göz yormayan bir renk paleti kullan.
@@ -1273,6 +1283,17 @@ KURALLAR:
    kısıtından FARKLIDIR: burada yalnızca 1 slaytın aktif/görünür olması TASARIM
    GEREĞİDİR, kusur DEĞİLDİR. Geçiş, yumuşak bir CSS transition (opacity ve/veya
    transform ile fade/slide efekti) içermeli - ani, animasyonsuz geçiş YETERSİZDİR.
+   CSS ÖZGÜLLÜK TUZAĞINA DİKKAT: ".slide.active" kuralı (iki class, YÜKSEK
+   özgüllük) "display" değerini belirler (örn. "display: flex"). Eğer bir
+   slayt türünün (örn. kelime grubu ızgarası) içeriği FARKLI bir "display"
+   değeri (örn. "display: grid") gerektiriyorsa, bunu ASLA slaytın kendi
+   ".slide" öğesi üzerinde tanımlama - ".slide.active" onu ez GEÇER (aynı
+   öğede tek class'lı bir kural, iki class'lı ".slide.active"tan DÜŞÜK
+   özgüllüğe sahiptir, kaybeder ve ızgara asla uygulanmaz). Bunun yerine o
+   düzeni, slaytın İÇİNDEKİ ayrı bir <div> (wrapper) üzerinde tanımla (örn.
+   <div class="slide active"><div class="word-grid">...</div></div>,
+   ".word-grid { display: grid; ... }") - böylece iki kural asla aynı öğede
+   çakışmaz.
 6. Vanilla JavaScript kullan (React/jQuery/hiçbir kütüphane YOK). Kod kısa,
    sözdizimi HATASIZ ve tarayıcıda doğrudan çalışır olmalı.
 7. "html" string'i JSON içine gömülürken çift tırnak, satır sonu ve ters bölü gibi
@@ -1304,6 +1325,30 @@ function validateSlideHtml(html, expectedMinSlides) {
   if (!/ArrowRight/.test(html) || !/ArrowLeft/.test(html)) {
     problems.push('Klavye ok tuşlarıyla (ArrowRight/ArrowLeft) slayt gezinmesi bulunamadı.');
   }
+
+  // Gerçekten üretilmiş bir hata: ".slide.active" (2 class, yüksek özgüllük)
+  // bir "display" değeri belirlerken, tek class'lı bir "*-slide" türü kuralı
+  // (örn. ".word-slide { display: grid }") FARKLI bir display değeri
+  // tanımlarsa, ".slide.active" onu özgüllükte ezer ve o düzen HİÇ
+  // uygulanmaz (örn. bir kelime ızgarası, gruplanmamış tek satır olarak
+  // görünür/dar ekranlarda üst üste biner).
+  const activeDisplayMatch = html.match(/\.slide\.active\s*\{[^}]*display\s*:\s*([a-z-]+)/i);
+  if (activeDisplayMatch) {
+    const activeDisplay = activeDisplayMatch[1].toLowerCase();
+    const singleClassRuleRe = /(?<![.\w-])\.([a-z][\w-]*slide[\w-]*)\s*\{([^}]*)\}/gi;
+    let match;
+    while ((match = singleClassRuleRe.exec(html))) {
+      const className = match[1];
+      const displayMatch = match[2].match(/display\s*:\s*([a-z-]+)/i);
+      if (displayMatch && displayMatch[1].toLowerCase() !== activeDisplay) {
+        problems.push(
+          `CSS özgüllük tuzağı: ".${className}" kuralı "display: ${displayMatch[1]}" tanımlıyor ama aynı öğede ".slide.active" kuralı özgüllükte kazanıp "display: ${activeDisplay}" uygulayacak - bu yüzden "${className}" düzeni HİÇ ETKİN OLMUYOR. Bu iç düzeni slaytın kendi ".slide" öğesinde değil, İÇİNDEKİ ayrı bir wrapper <div>'de tanımla.`
+        );
+        break;
+      }
+    }
+  }
+
   return { ok: problems.length === 0, problems };
 }
 
@@ -1324,7 +1369,16 @@ function validateSlideHtml(html, expectedMinSlides) {
 export async function generateSlidePresentation({ plan, gradeLevel }) {
   const MAX_ATTEMPTS = 3;
   const vocabCount = plan.presentation.target_vocab.length || 3;
-  const expectedMinSlides = vocabCount + 2; // başlık + kapanış + kelime başına 1
+
+  // Kelime sayısı çoksa (örn. 1-20 arası sayılar) her kelimeye ayrı slayt
+  // ayırmak dersi gereksiz uzatır - bunun yerine küçük gruplar halinde göster.
+  const GROUP_SIZE = 5;
+  const useGroups = vocabCount > 8;
+  const wordSlideCount = useGroups ? Math.ceil(vocabCount / GROUP_SIZE) : vocabCount;
+  const vocabInstruction = useGroups
+    ? `Hedef kelime sayısı ${vocabCount} - HER kelimeye ayrı slayt AYIRMA. Kelimeleri ${GROUP_SIZE}'şerli gruplar halinde ${wordSlideCount} slayta böl (örn. 1. grup slaytı 1-${GROUP_SIZE}. kelimeler, 2. grup slaytı ${GROUP_SIZE + 1}-${GROUP_SIZE * 2}. kelimeler, ...), her grup slaytında o gruptaki TÜM kelimeleri büyük punto + emoji ile bir ızgara düzeninde göster.`
+    : `Hedef kelime sayısı ${vocabCount} - HER kelime için AYRI BİR SLAYT üret (toplam ${wordSlideCount} kelime slaytı).`;
+  const expectedMinSlides = wordSlideCount + 2; // başlık + kapanış + kelime slayt(lar)ı
   const maxTokens = Math.min(6000, 1800 + expectedMinSlides * 350);
 
   let result = null;
@@ -1339,6 +1393,8 @@ export async function generateSlidePresentation({ plan, gradeLevel }) {
 
     const userPrompt = `
 ${lessonContextBlock(plan, gradeLevel)}
+
+${vocabInstruction}
 ${revisionBlock}
 Yukarıdaki derse özel, sistem talimatındaki JSON şemasına birebir uyan, görsel
 olarak zengin bir HTML5 slayt gösterisi üret. En az ${expectedMinSlides} slayt olsun.
