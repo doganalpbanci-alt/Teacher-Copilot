@@ -417,6 +417,27 @@
   max-width: 760px;
 }
 
+/* Mobilde ortadaki dar kutu yerine, alttan açılan bir "sheet" (iOS'ta tanıdık
+   bir desen) - kenar boşluğu israf etmez, tek elle daha kolay kullanılır. */
+@media (max-width: 640px) {
+  .modal-overlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .modal {
+    max-width: 100%;
+    max-height: calc(92vh - var(--safe-bottom));
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    padding: var(--space-4);
+    padding-bottom: max(var(--space-4), var(--safe-bottom));
+  }
+
+  .game-preview {
+    height: 320px;
+  }
+}
+
 .game-preview {
   height: 480px;
   border: 1px solid var(--c-border);
@@ -733,4 +754,39 @@
 
 .chat-inputbar__input {
   flex: 1;
+}
+
+/* ============================ MOBİL DOKUNMA HEDEFLERİ ============================ */
+/* Apple'ın Human Interface Guidelines'ı en az 44x44pt dokunma hedefi önerir -
+   masaüstünde fare için tasarlanmış küçük butonlar parmakla zor tıklanır. */
+@media (max-width: 640px) {
+  .btn {
+    min-height: 44px;
+    padding: 10px 16px;
+  }
+
+  .btn--sm {
+    min-height: 38px;
+    padding: 8px 13px;
+  }
+
+  .icon-btn {
+    width: 42px;
+    height: 42px;
+  }
+
+  .form-actions .btn {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .chat-messages {
+    max-height: none;
+    min-height: 0;
+  }
+
+  .chat-bubble,
+  .chat-action {
+    max-width: 88%;
+  }
 }
