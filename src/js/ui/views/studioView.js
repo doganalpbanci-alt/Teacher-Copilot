@@ -124,7 +124,7 @@ export async function render(root) {
     }
 
     if (!hasApiKey()) {
-      toast('Önce sağ üstteki "⚙️ API Ayarları" ile OpenAI anahtarınızı girin.', 'error');
+      toast('Önce sağ üstteki "⚙️ API Ayarları" ile Anthropic anahtarınızı girin.', 'error');
       openApiSettingsModal();
       return;
     }

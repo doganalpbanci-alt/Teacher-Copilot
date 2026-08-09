@@ -6,7 +6,7 @@
  * görünümlü, otomatik kayan bir panelde CANLI olarak gösterir.
  *
  * ÖNEMLİ: Buradaki satırlar SİMÜLASYON DEĞİLDİR - her satır, pipeline'ın o an
- * gerçekten yaptığı bir işe (bir OpenAI çağrısının başlaması/bitmesi, denetim
+ * gerçekten yaptığı bir işe (bir API çağrısının başlaması/bitmesi, denetim
  * sonucu vb.) birebir karşılık gelir.
  */
 

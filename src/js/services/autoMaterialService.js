@@ -11,7 +11,7 @@
  * diyor ve teacher_script'ler "🖼️ Slayt X: ..." referanslarıyla dolu - yani
  * sunum bu moddaki HER ders için zaten VAAT EDİLMİŞ bir bileşen, opsiyonel
  * değil. LGS Mastery/Communicative modlarında script bu şekilde slayt
- * akışına göre yazılmadığından, orada otomatik üretim gereksiz bir OpenAI
+ * akışına göre yazılmadığından, orada otomatik üretim gereksiz bir API
  * çağrısı (maliyet + gecikme) olurdu - o modlarda sunum hâlâ manuel butonla
  * (isteğe bağlı) üretiliyor.
  */

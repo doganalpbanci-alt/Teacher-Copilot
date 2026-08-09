@@ -9,7 +9,7 @@
  * GÜVENLİK: Agent'ın ürettiği oyun/sunum kodu (HTML/JS), `allow-same-origin`
  * OLMADAN yalnızca `sandbox="allow-scripts"` ile bir iframe'de çalıştırılır.
  * Bu, üretilen kodu opak (unique) bir origin'e hapseder; ana sayfanın
- * localStorage'ına (OpenAI anahtarı dahil) veya DOM'una erişemez.
+ * localStorage'ına (Anthropic anahtarı dahil) veya DOM'una erişemez.
  *
  * MATERYAL DENETÇİSİ: game/worksheet/slide üreticilerinin her biri, agentEngine.js
  * içinde deterministik (LLM'siz) bir doğrulama + en fazla 3 denemelik otomatik
