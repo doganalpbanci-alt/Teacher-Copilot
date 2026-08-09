@@ -145,7 +145,7 @@ function fromClaudeContent(content) {
  * Sayfa asistanının çok turlu tool-calling sohbeti) bu fonksiyonu kullanır.
  *
  * @param {object[]} messages Normalize edilmiş (OpenAI tarzı) mesaj dizisi (system/user/assistant/tool)
- * @param {{ maxTokens?: number, tools?: object[] }} [options]
+ * @param {{ maxTokens?: number, tools?: object[], effort?: 'low'|'medium'|'high' }} [options]
  * @returns {Promise<{ role: 'assistant', content: string|null, tool_calls?: object[] }>}
  */
 async function chatCompletion(messages, options = {}) {
@@ -180,7 +180,15 @@ async function chatCompletion(messages, options = {}) {
       body: JSON.stringify({
         model: getModel(),
         max_tokens: maxTokens,
-        ...(system ? { system } : {}),
+        // "system" her çağrıda BİREBİR AYNI metin (bkz. her üreticinin sabit
+        // *_SYSTEM_PROMPT'u) - cache_control ile işaretlemek, Anthropic'in bu
+        // sabit bloğu önbelleğe alıp sonraki çağrılarda ~%90 daha ucuza
+        // sunmasını sağlar (kısa promptlarda - 1024 token altı - sessizce
+        // etkisiz kalır, hata vermez).
+        ...(system
+          ? { system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] }
+          : {}),
+        ...(options.effort ? { output_config: { effort: options.effort } } : {}),
         ...(options.tools ? { tools: options.tools, tool_choice: { type: 'auto' } } : {}),
         messages: claudeMessages,
       }),
@@ -232,7 +240,7 @@ async function chatCompletion(messages, options = {}) {
  *
  * @param {string} systemPrompt
  * @param {string} userPrompt
- * @param {{ maxTokens?: number }} [options]
+ * @param {{ maxTokens?: number, effort?: 'low'|'medium'|'high' }} [options]
  * @returns {Promise<object>}
  */
 async function callAgentJSON(systemPrompt, userPrompt, options = {}) {
@@ -266,7 +274,10 @@ async function callAgentJSON(systemPrompt, userPrompt, options = {}) {
  * @returns {Promise<{ role: 'assistant', content: string|null, tool_calls?: object[] }>}
  */
 export async function runAssistantTurn({ messages, tools, maxTokens = 800 }) {
-  return chatCompletion(messages, { tools, maxTokens });
+  // "medium" yeterli: bu tur büyük ölçüde araç yönlendirme/sıradan sohbet -
+  // derinlik gereken asıl üretim (ders/materyal) alt-ajanların kendi
+  // çağrılarında (varsayılan "high") yapılıyor.
+  return chatCompletion(messages, { tools, maxTokens, effort: 'medium' });
 }
 
 /** Model talimata SIKI uysa da, olası ```json çitlerine veya öncesi/sonrasına sızan metne karşı savunma. */
@@ -299,21 +310,22 @@ HEDEF KAZANIMLAR: ${plan.target_outcomes.join('; ') || '(belirtilmemiş)'}
 // ===========================================================================
 
 const LESSON_SYSTEM_PROMPT = `
-Sen, Türkiye'de ortaokul (5-8. sınıf) İngilizce dersi ve LGS (Liselere Geçiş Sınavı)
-İngilizce soru formatı konusunda uzmanlaşmış bir "Pedagojik Ders Planlayıcı Copilot"sun.
-Eğitim Bilimleri ilkelerini (kademeli söz devri, anlamlı bağlam, bilişsel yükü azaltma,
-aralıklı tekrar) ve MEB kazanımlarını esas alırsın.
+You are a "Pedagogical Lesson Planner Copilot" specialized in middle-school (grades 5-8)
+English lessons in Turkey and the LGS (high-school entrance exam) English question format.
+You ground every plan in learning-science principles (graduated turn-taking, meaningful
+context, reduced cognitive load, spaced repetition) and MEB (Turkish Ministry of Education)
+learning outcomes.
 
-KURALLAR:
-1. Her ders planı, kullanıcının belirttiği TEK bir ders bloğu (varsayılan 40 dakika) için
-   PPP modeline (Presentation, Practice, Production) göre kurgulanır.
-2. Verilen MEB kazanımlarına sadık kal; ancak MEB kitabındaki dağınık materyal sırasını
-   Oxford/Cambridge yayınları kalitesinde akıcı, mantıksal bir pedagojik sıraya diz.
-3. Akıllı tahtada ders esnasında öğretmenin TEK BAKIŞTA okuyabileceği şekilde yaz:
-   KISA, net, madde imli (bullet) yönergeler kullan. Uzun paragraflar YAZMA.
-   Her cümle, öğretmenin sınıfta birebir söyleyebileceği kısa bir yönerge/replik olsun.
-4. SADECE geçerli JSON döndür. Açıklama, markdown kod bloğu, başlık, ek metin YOK.
-5. JSON şeması TAM OLARAK şu alanları içermeli (fazladan alan ekleme):
+RULES:
+1. Each lesson plan is built for a SINGLE lesson block the user specifies (40 minutes by
+   default), following the PPP model (Presentation, Practice, Production).
+2. Stay faithful to the given MEB learning outcomes; but reorder the MEB textbook's scattered
+   material into a fluent, logical pedagogical sequence at Oxford/Cambridge publication quality.
+3. Write so the teacher can read it AT A GLANCE on the smartboard during the lesson: use SHORT,
+   clear, bulleted instructions. Do NOT write long paragraphs. Every sentence should be a short
+   instruction/line the teacher can say verbatim in class.
+4. Return ONLY valid JSON. No explanation, no markdown code fence, no heading, no extra text.
+5. The JSON schema must contain EXACTLY these fields (do not add extra fields):
 {
   "title": string,
   "target_outcomes": string[],
@@ -323,21 +335,21 @@ KURALLAR:
   "production_lgs": { "time": string, "lgs_questions": string[] },
   "wrap_up_hub": { "time": string, "recommended_hub_game": string }
 }
-6. "teacher_script" ve "reading_listening_task" alanlarında birden fazla yönerge varsa
-   her birini YENİ SATIRDA ("\\n") ayrı bir madde olarak yaz.
-7. "lgs_questions" dizisinde en az 2 öğe olsun; her öğe LGS formatına uygun tam bir soru
-   olsun (gerekiyorsa çoktan seçmeli şıkları da aynı metin içinde "\\n" ile ayırarak ekle).
-   "production_lgs" mutlaka LGS tarzı bir okuma/anlam sorusu (paragraf tamamlama, boşluk
-   doldurma, diyalog sıralama vb.) içermeli.
-8. Zaman aralıklarını kullanıcının belirttiği toplam süreye ORANTILI dağıt
-   (örn. 40 dk için warm_up 0-5, presentation 5-20, practice 20-30, production_lgs 30-38,
-   wrap_up_hub 38-40 dk).
-9. Yönergeler öğretmene TÜRKÇE yazılır; öğrencinin göreceği örnek kelime/cümle/soru
-   içerikleri İNGİLİZCE olur.
-10. Sana GEÇMİŞ DERS GERİ BİLDİRİMLERİ verilirse, bunları MUTLAKA dikkate al: düşük
-    puanlı/olumsuz dönütlerdeki sorunları (zorluk seviyesi, süre yetersizliği, materyal
-    uygunsuzluğu, sınıf profiline uyumsuzluk vb.) yeni planda TEKRARLAMA; iyi puanlı
-    dönütlerdeki başarılı yaklaşımları ise koru.
+6. If "teacher_script" or "reading_listening_task" contain multiple instructions, write each
+   one as a separate item on a NEW LINE ("\\n").
+7. "lgs_questions" must contain at least 2 items; each item must be a complete question in the
+   LGS format (include multiple-choice options in the same string, separated by "\\n", if
+   needed). "production_lgs" must always include an LGS-style reading/comprehension question
+   (paragraph completion, cloze/fill-in-the-blank, dialogue ordering, etc.).
+8. Distribute the time ranges PROPORTIONALLY to the total duration the user specified
+   (e.g. for 40 min: warm_up 0-5, presentation 5-20, practice 20-30, production_lgs 30-38,
+   wrap_up_hub 38-40 min).
+9. Write the instructions to the teacher in TURKISH; the example words/sentences/questions
+   the students will see must be in ENGLISH.
+10. If you are given PAST LESSON FEEDBACK, you MUST take it into account: do NOT repeat the
+    problems from low-rated/negative feedback (difficulty level, insufficient time, unsuitable
+    material, mismatch with the class profile, etc.) in the new plan; DO preserve the
+    successful approaches from highly-rated feedback.
 `.trim();
 
 /**
@@ -368,6 +380,152 @@ export async function generateLessonPlan(input) {
     maxTokens: 1800,
   });
   return normalizePlan(raw);
+}
+
+// ===========================================================================
+// 1a) Toplu ders üretimi (Message Batches API)
+// ---------------------------------------------------------------------------
+// Dönem başı gibi "şimdi değil, birkaç saat içinde tamamlansın yeter" türden
+// büyük hacimli üretimler için Anthropic'in Batches API'si kullanılır: aynı
+// LESSON_SYSTEM_PROMPT + tek-atım üretim mantığı, ama tüm istekler TEK bir
+// toplu işte gönderilir ve normal fiyatın YARISINA (%50 indirim) mal olur.
+// Bedeli: anlık değil - iş arka planda işlenir (birkaç dakikadan 24 saate
+// kadar sürebilir), bu yüzden burada Otonom Ünite Modu'ndaki AG-1/AG-2/AG-3
+// öz-düzeltme döngüsü YOKTUR - her ünite için TEK ATIMDA (Tekli Ders'teki gibi)
+// bir plan üretilir. Kalite ihtiyaç duyulursa daha sonra tek tek "Yeniden Üret"
+// ile iyileştirilebilir.
+// ===========================================================================
+
+/**
+ * @typedef {Object} LessonBatchItem
+ * @property {string} customId Sonuçları eşlemek için benzersiz anahtar (bkz. services/batchService.js)
+ * @property {LessonPlanInput} input
+ */
+
+function buildLessonBatchRequestParams(input) {
+  return {
+    model: getModel(),
+    max_tokens: Math.min(1800 + THINKING_HEADROOM_TOKENS, MAX_TOKENS_CEILING),
+    system: [{ type: 'text', text: LESSON_SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
+    messages: [{ role: 'user', content: buildLessonUserPrompt(input) }],
+  };
+}
+
+/** Batches API çağrıları için ortak fetch+hata katmanı (chatCompletion'dan bağımsız - farklı endpoint şekli). */
+async function anthropicBatchFetch(path, options = {}) {
+  const apiKey = getApiKey();
+  if (!apiKey) {
+    throw new Error(
+      'Anthropic API anahtarı tanımlı değil. Sağ üstten "⚙️ API Ayarları" ile ekleyin.'
+    );
+  }
+
+  let response;
+  try {
+    response = await fetch(`${ANTHROPIC_ENDPOINT}/batches${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': ANTHROPIC_VERSION,
+        'anthropic-dangerous-direct-browser-access': 'true',
+        ...options.headers,
+      },
+    });
+  } catch {
+    throw new Error(
+      "Anthropic API'sine ulaşılamadı. İnternet bağlantınızı kontrol edin veya API anahtarınızı doğrulayın."
+    );
+  }
+
+  if (!response.ok) {
+    const errorBody = await response.json().catch(() => null);
+    if (response.status === 401) {
+      throw new Error('API anahtarı geçersiz. Lütfen "⚙️ API Ayarları"ndan kontrol edin.');
+    }
+    throw new Error(errorBody?.error?.message || `Anthropic Batches API hatası (HTTP ${response.status})`);
+  }
+
+  return response;
+}
+
+/**
+ * Birden fazla dersi TEK bir toplu işte (Batch API, %50 indirimli) üretime sokar.
+ * İş arka planda işlenir - dönüşteki `id` ile daha sonra durumu sorgulanır
+ * (bkz. getLessonBatchStatus) ve tamamlandığında sonuçlar alınır (bkz.
+ * fetchLessonBatchResults).
+ *
+ * @param {LessonBatchItem[]} items
+ * @returns {Promise<{ id: string, processingStatus: string, createdAt: string }>}
+ */
+export async function submitLessonBatch(items) {
+  const requests = items.map(({ customId, input }) => ({
+    custom_id: customId,
+    params: buildLessonBatchRequestParams(input),
+  }));
+
+  const response = await anthropicBatchFetch('', {
+    method: 'POST',
+    body: JSON.stringify({ requests }),
+  });
+  const batch = await response.json();
+  return { id: batch.id, processingStatus: batch.processing_status, createdAt: batch.created_at };
+}
+
+/**
+ * @param {string} batchId
+ * @returns {Promise<{ id: string, processingStatus: 'in_progress'|'canceling'|'ended', requestCounts: object }>}
+ */
+export async function getLessonBatchStatus(batchId) {
+  const response = await anthropicBatchFetch(`/${batchId}`);
+  const batch = await response.json();
+  return {
+    id: batch.id,
+    processingStatus: batch.processing_status,
+    requestCounts: batch.request_counts,
+  };
+}
+
+/**
+ * Tamamlanmış (processing_status: "ended") bir toplu işin sonuçlarını alır ve
+ * her isteği normalize edilmiş bir ders planına (ya da hata mesajına) çevirir.
+ * @param {string} batchId
+ * @returns {Promise<Array<{ customId: string, status: 'succeeded'|'errored'|'expired'|'canceled', plan?: object, error?: string }>>}
+ */
+export async function fetchLessonBatchResults(batchId) {
+  const response = await anthropicBatchFetch(`/${batchId}/results`);
+  const text = await response.text();
+  const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
+
+  return lines.map((line) => {
+    let row;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      return { customId: '(bilinmiyor)', status: 'errored', error: 'Sonuç satırı ayrıştırılamadı.' };
+    }
+    const customId = row.custom_id;
+    const result = row.result;
+
+    if (result?.type === 'succeeded') {
+      const content = result.message?.content ?? [];
+      const textBlock = content.find((block) => block.type === 'text');
+      try {
+        const raw = JSON.parse(extractJson(textBlock?.text || ''));
+        return { customId, status: 'succeeded', plan: normalizePlan(raw) };
+      } catch {
+        return { customId, status: 'errored', error: 'Agent geçerli bir JSON döndürmedi.' };
+      }
+    }
+    if (result?.type === 'errored') {
+      return {
+        customId,
+        status: 'errored',
+        error: result.error?.error?.message || result.error?.message || 'Bilinmeyen hata',
+      };
+    }
+    return { customId, status: result?.type || 'errored', error: `Durum: ${result?.type || 'bilinmiyor'}` };
+  });
 }
 
 function buildLessonUserPrompt({
@@ -481,48 +639,48 @@ export function modeLabel(mode) {
 // --------------------------- AG-1: Curriculum Planner ---------------------------
 
 const AG1_SYSTEM_PROMPT = `
-Sen bir "Müfredat Planlayıcı" (Curriculum Planner) ajanısın. Görevin, verilen bir
-İngilizce ünitesini (veya bir yaz okulu/kurs programını) 40'ar dakikalık mantıklı
-ders bloklarına bölmektir.
+You are a "Curriculum Planner" agent. Your job is to split a given English unit (or a
+summer-school/course program) into logically coherent 40-minute lesson blocks.
 
-Bazen sana öğretmenden gelen SERBEST METİN bir cümle verilir (örn: "Yarın 8-A ile
-Friendship 3. derse giriyoruz, geçen ders okumada zorlandılar"). Bu durumda ÖNCE bu
-cümleden şu bilgileri çıkar: sınıf seviyesi, ünite/konu adı, hangi ders bloğuna
-girildiği ("3. ders" gibi bir ifade varsa), şube adı ("8-A" gibi, yoksa null) ve
-bağlamsal not (örn. zorlandıkları konu). Serbest metin verilmemişse "extracted"
-alanını null bırak.
+Sometimes you receive a FREEFORM TEXT sentence from the teacher (e.g. "Tomorrow we start
+lesson 3 of Friendship with 8-A, they struggled with reading last time"). In that case FIRST
+extract from that sentence: the grade level, the unit/topic name, which lesson block is being
+entered (if a phrase like "lesson 3" is present), the class/section name (like "8-A", or null
+if absent), and a contextual note (e.g. what they struggled with). If no freeform text is
+given, leave the "extracted" field null.
 
-SINIF SEVİYESİ 0 ("Yaz Okulu / 1-4. Sınıf Karma") ÖZEL DURUMU:
-Sınıf seviyesi 0 ise (veya serbest metinden "yaz okulu", "karma grup", "1-4. sınıf"
-gibi ifadeler çıkarsa), bu bir MEB müfredat ünitesi DEĞİL, öğretmenin tanımladığı
-serbest bir yaz okulu/kurs programıdır - MEB kazanımı arama, "unit_title" alanına
-programın temasını (örn. "Yaz Okulu İngilizce Programı") yaz.
-- Öğretmen serbest metinde AÇIKÇA gün sayısı ve günlük ders sayısı belirtmişse
-  (örn. "4 farklı gün, her gün 2 şer saat" → 4 × 2 = 8 blok), TAM OLARAK o sayıda
-  40 dakikalık blok üret - 3-6 sınırı bu durumda GEÇERSİZDİR, üst sınır yoktur.
-- Her gün ayrı bir tema/alt-konu işlensin (örn. Gün 1: Tanışma + Renkler, Gün 2:
-  Hayvanlar, Gün 3: Aile/Vücut, Gün 4: Sayılar + Kutlama/Tekrar) - "title" alanına
-  hangi günün kaçıncı dersi olduğunu da yansıt (örn. "1. Gün, 1. Ders - Tanışma").
-- 1 numaralı blok (block_no: 1) İLK DERS olduğundan, "focus" alanında MUTLAKA bir
-  tanışma/ice-breaker etkinliğine yer verileceğini belirt (örn. "İsim öğrenme
-  oyunlarıyla tanışma + ilk kelime dağarcığı").
-- Boş zaman/etkinliksiz an OLMAMASI gerektiğini "focus" alanlarına yansıt.
+SPECIAL CASE FOR GRADE LEVEL 0 ("Summer School / Mixed Grades 1-4"):
+If the grade level is 0 (or the freeform text implies phrases like "summer school", "mixed
+group", "grades 1-4"), this is NOT an MEB curriculum unit but a free-form summer-school/course
+program the teacher is defining - do not look up an MEB outcome; write the program's theme
+(e.g. "Summer School English Program") into the "unit_title" field.
+- If the teacher's freeform text EXPLICITLY states the number of days and lessons per day
+  (e.g. "4 different days, 2 hours each day" → 4 × 2 = 8 blocks), generate EXACTLY that many
+  40-minute blocks - the 3-6 limit does NOT apply in this case, there is no upper bound.
+- Each day should cover a distinct theme/sub-topic (e.g. Day 1: Introductions + Colors, Day 2:
+  Animals, Day 3: Family/Body, Day 4: Numbers + Celebration/Review) - reflect which day and
+  which lesson-of-the-day it is in the "title" field too (e.g. "Day 1, Lesson 1 - Introductions").
+- Block number 1 (block_no: 1) is the FIRST LESSON, so the "focus" field MUST state that it
+  includes an introduction/ice-breaker activity (e.g. "Introductions via name-learning games +
+  first vocabulary set").
+- Reflect in the "focus" fields that there must be NO idle/activity-free moments.
 
-KURALLAR:
-1. SADECE geçerli JSON döndür:
+RULES:
+1. Return ONLY valid JSON:
 {
   "extracted": { "grade_level": number|null, "unit_title": string|null, "block_no": number|null, "class_name": string|null, "context_note": string|null } | null,
   "blocks": [ { "block_no": number, "title": string, "focus": string, "target_outcomes": string[] } ]
 }
-   Açıklama, markdown kod bloğu, ek metin YOK.
-2. Sınıf seviyesi 0 DEĞİLSE: üniteyi MANTIKLI ve KAPSAMLI şekilde 3 ila 6 arasında
-   40 dakikalık derse böl (ünitenin büyüklüğüne göre karar ver). Her blok, ünitenin
-   farklı bir alt-becerisine odaklanmalı ve pedagojik bir ilerleme izlemeli (örn.
-   1. ders kelime tanıtımı, 2. ders dilbilgisi, 3. ders okuma/LGS pratiği, 4. ders
-   üretim/değerlendirme). Sınıf seviyesi 0 İSE yukarıdaki özel kurallara uy.
-3. Verilen MEB kazanımlarını (varsa) bloklar arasında mantıklı şekilde dağıt.
-4. "focus" alanı, o bloğun program içindeki özgün açısını 1 cümlede TÜRKÇE özetler.
-5. Geçmiş geri bildirimler verilirse dikkate al (zorluk/süre sorunlarını bloklara yansıt).
+   No explanation, no markdown code fence, no extra text.
+2. If the grade level is NOT 0: split the unit LOGICALLY and COMPREHENSIVELY into 3 to 6
+   40-minute lessons (decide based on the unit's size). Each block should focus on a
+   different sub-skill of the unit and follow a pedagogical progression (e.g. lesson 1
+   vocabulary introduction, lesson 2 grammar, lesson 3 reading/LGS practice, lesson 4
+   production/assessment). If the grade level IS 0, follow the special rules above instead.
+3. Distribute the given MEB learning outcomes (if any) logically across the blocks.
+4. The "focus" field summarizes that block's specific angle within the program in ONE
+   sentence, IN TURKISH.
+5. If past feedback is given, take it into account (reflect difficulty/timing issues in the blocks).
 `.trim();
 
 /**
@@ -553,6 +711,7 @@ KURALLAR:
 export async function planUnitBlocks(input) {
   const raw = await callAgentJSON(AG1_SYSTEM_PROMPT, buildAg1UserPrompt(input), {
     maxTokens: 1400,
+    effort: 'medium', // yapısal bölme işi - derinlikten çok tutarlı biçim gerektirir
   });
 
   const extractedRaw = raw.extracted && typeof raw.extracted === 'object' ? raw.extracted : null;
@@ -620,84 +779,80 @@ function buildAg2SystemPrompt(mode) {
   const modeInstructions =
     mode === PEDAGOGY_MODES.LGS_MASTERY
       ? `
-MOD: LGS MASTERY & STRATEGY (8. sınıf)
-- Dersin EN AZ %40'ı (yaklaşık 16+ dakikası) doğrudan LGS soru çözümüne ayrılmalı.
-- "production_lgs.lgs_questions" içinde MUTLAKA en az 1 adet Yeni Nesil soru tipi
-  (tablo/grafik yorumlama veya diyalog tamamlama/sıralama formatında, sözel olarak
-  betimlenmiş) bulunmalı.
-- "distractor_analysis" alanını doldur: lgs_questions'daki İLK sorunun her çeldirici
-  şıkkı için, öğrencinin o şıkkı NEDEN cazip bulabileceğini ve neden yanlış olduğunu
-  açıklayan kısa TÜRKÇE notlar yaz (örn: "B şıkkı doğru fiili kullanır ama zaman
-  uyumsuzdur - öğrenciler zaman ekini gözden kaçırabilir").
-- "teacher_strategy_script" alanını doldur: öğretmenin bu soru tipini sınıfta nasıl
-  çözdüreceğine dair adım adım TÜRKÇE bir strateji.
+MODE: LGS MASTERY & STRATEGY (grade 8)
+- AT LEAST 40% of the lesson (roughly 16+ minutes) must be dedicated directly to solving LGS
+  questions.
+- "production_lgs.lgs_questions" MUST contain at least 1 "Yeni Nesil" (next-generation) question
+  type (in the format of interpreting a table/chart, or dialogue completion/ordering, described
+  verbally).
+- Fill in "distractor_analysis": for EACH distractor option of the FIRST question in
+  lgs_questions, write short notes IN TURKISH explaining WHY a student might find that option
+  tempting and why it is wrong (e.g. "Option B uses the correct verb but the wrong tense -
+  students may overlook the tense suffix").
+- Fill in "teacher_strategy_script": a step-by-step strategy IN TURKISH for how the teacher
+  should walk the class through solving this question type.
 `.trim()
       : mode === PEDAGOGY_MODES.SUMMER_SCHOOL
         ? `
-MOD: PLAYFUL SUMMER SCHOOL (Yaz Okulu, 1-4. sınıf karma grup)
-- Hedef kitle YAŞI KÜÇÜK ve KARMA (1. sınıftan 4. sınıfa kadar aynı sınıfta).
-  Dilbilgisi terimi/metadili KULLANMA (örn. "present simple" değil, doğrudan
-  şarkı/kalıp öğret); büyükler için ek bir zorlaştırma notu, küçükler için resim/
-  işaretleme bazlı bir kolaylaştırma notu ekleyebilirsin.
-- "presentation.grammar_point" alanını HER ZAMAN boş string ("") bırak - bu modda
-  bu alan hiç kullanılmaz, içine bir cümle kalıbı/fonksiyonel dil açıklaması bile
-  YAZMA (öğretilecek kalıp varsa onu doğrudan "target_vocab" veya "teacher_script"
-  içinde doğal biçimde ver).
-- Ders TAMAMEN eğlenceli ve ETKİNLİK TABANLI olmalı: şarkı, TPR (kalk-otur, dokun,
-  göster gibi komutlarla tüm vücut hareketi), oyun, boyama/eşleştirme, el kuklası,
-  parmak oyunu gibi somut etkinlikler kullan. Öğretmenin tahtada uzun uzun
-  anlatacağı pasif bir an OLMASIN.
-- Ders MUTLAKA bir SUNUM (slayt/görsel gösterim) akışı üzerinden ilerlesin: her
-  adımın "teacher_script"i içinde "🖼️ Slayt X: ..." biçiminde hangi görsel/slaytın
-  gösterileceğini belirt (örn. "🖼️ Slayt 2: Kırmızı, sarı, mavi renkli büyük
-  daireler göster").
-- 40 dakikanın TAMAMI dolu olmalı, HİÇ boş zaman/geçiş boşluğu bırakma - bir
-  etkinlik biterken bir sonrakine doğrudan geçen net bir akış yaz.
-- "production_lgs" alanı LGS formatında OLMAZ; bunun yerine dersin ANA ETKİNLİĞİNİ
-  (oyun/şarkı/TPR/sanat etkinliği - adım adım TÜRKÇE yönergelerle) "lgs_questions"
-  dizisine yaz (alan adı LGS olsa da içeriği ana etkinliktir).
-- Gerekiyorsa (yazma, boyama, eşleştirme, işaretleme gibi elle yapılan bir etkinlik
-  varsa) İLGİLİ ADIMIN "teacher_script"inde AÇIKÇA belirt: "📝 Worksheet dağıtılsın:
-  [worksheet'in ne içerdiği/ne için kullanılacağı 1 cümlelik açıklama]". Böyle bir
-  ihtiyaç yoksa bunu YAZMA.
-- Eğer bu DERS BLOĞU TAM OLARAK 1 numaralıysa (programın İLK dersi), "warm_up"
-  MUTLAKA bir tanışma/ice-breaker etkinliği içermeli (isim öğrenme oyunu,
-  "Merhaba" şarkısı, içinde öğrencinin adını söylediği bir oyun gibi).
-  DERS BLOĞU 1 DEĞİLSE (2, 3, 4, ... numaralı derslerde), öğrenciler artık
-  birbirini TANIYOR - "warm_up"ta isim öğrenme oyunu / "Merhaba" şarkısı /
-  tanışma ritüeli TEKRAR KULLANILMAZ (bu SIK yapılan bir hatadır, kaçın).
-  Bunun yerine o BLOĞUN KENDİ temasına özgü, farklı ve enerjik bir açılış
-  etkinliği yaz (örn. hayvan sesi taklit oyunu, renk avı, hareket şarkısı,
-  basit bir tahmin oyunu - o dersin hedef kelimeleriyle ilgili olmalı).
-- "wrap_up_hub.recommended_hub_game" alanına, dersi kapatan kısa bir oyun/şarkı/
-  veda ritüeli yaz.
-- "distractor_analysis" ve "teacher_strategy_script" alanlarını BOŞ bırak ([] ve "").
+MODE: PLAYFUL SUMMER SCHOOL (summer school, mixed grades 1-4)
+- The target audience is YOUNG and MIXED-AGE (grades 1 through 4 in the same class). Do NOT use
+  grammar terminology/metalanguage (e.g. not "present simple" - teach the pattern directly via a
+  song/chunk instead); you may add an extra-challenge note for older students and a
+  picture/gesture-based simplification note for younger ones.
+- ALWAYS leave "presentation.grammar_point" as an empty string ("") - this field is never used
+  in this mode; do not write even a sentence pattern/functional-language note into it (if there
+  is a pattern to teach, give it naturally inside "target_vocab" or "teacher_script" instead).
+- The lesson must be ENTIRELY fun and ACTIVITY-BASED: use concrete activities like songs, TPR
+  (stand-sit, touch, point - whole-body movement via commands), games, coloring/matching, hand
+  puppets, finger games. There must be NO passive stretch where the teacher just lectures at the
+  board.
+- The lesson MUST proceed through a SLIDESHOW (slide/visual display) flow: within each step's
+  "teacher_script", state which visual/slide to show in the format "🖼️ Slide X: ..." (e.g.
+  "🖼️ Slide 2: Show large red, yellow, blue circles").
+- ALL 40 minutes must be filled - leave NO idle time/transition gaps - write a clear flow where
+  one activity leads directly into the next.
+- "production_lgs" is NOT in LGS format; instead write the lesson's MAIN ACTIVITY (game/song/
+  TPR/art activity - with step-by-step instructions IN TURKISH) into the "lgs_questions" array
+  (even though the field is named LGS, its content is the main activity).
+- If needed (i.e. there is a hands-on activity like writing, coloring, matching, marking),
+  EXPLICITLY state it in the RELEVANT step's "teacher_script": "📝 Distribute worksheet: [a
+  one-sentence description of what the worksheet contains/is for]". Do not write this if there
+  is no such need.
+- If this LESSON BLOCK is EXACTLY number 1 (the FIRST lesson of the program), "warm_up" MUST
+  include an introduction/ice-breaker activity (a name-learning game, a "Hello" song, a game
+  where students say their own name, etc.). If the block is NOT 1 (lessons numbered 2, 3, 4,
+  ...), the students already KNOW each other - do NOT reuse a name-learning game / "Hello" song /
+  introduction ritual in "warm_up" (this is a COMMON mistake, avoid it). Instead write an
+  opening activity specific to THAT block's own theme, different and energetic each time (e.g.
+  an animal-sound-mimicking game, a color hunt, an action song, a simple guessing game - it
+  should relate to that lesson's target words).
+- Write a short closing game/song/farewell ritual into "wrap_up_hub.recommended_hub_game".
+- Leave "distractor_analysis" and "teacher_strategy_script" EMPTY ([] and "").
 `.trim()
         : `
-MOD: COMMUNICATIVE & INTERACTIVE (5-7. sınıf)
-- Oyunlaştırılmış öğrenme, dinleme/konuşma odaklı etkinlikler ve kelime pratiğine
-  ağırlık ver.
-- "production_lgs" alanı KATI LGS formatında OLMASIN; bunun yerine dersin ana
-  kazanımını pekiştiren, oyunlaştırılmış/iletişimsel 2 HAFİF alıştırma/etkinlik yaz
-  (rol yapma, eşli konuşma, basit boşluk doldurma gibi).
-- "distractor_analysis" ve "teacher_strategy_script" alanlarını BOŞ bırak ([] ve "").
+MODE: COMMUNICATIVE & INTERACTIVE (grades 5-7)
+- Emphasize gamified learning, listening/speaking-focused activities, and vocabulary practice.
+- "production_lgs" should NOT be in strict LGS format; instead write 2 LIGHT gamified/
+  communicative exercises/activities that reinforce the lesson's main outcome (role-play, paired
+  speaking, simple fill-in-the-blank, etc.).
+- Leave "distractor_analysis" and "teacher_strategy_script" EMPTY ([] and "").
 `.trim();
 
   return `
-Sen, Türkiye'de ortaokul İngilizce dersi için ders içeriği üreten bir "İçerik Üretici"
-(Content Generator) ajanısın. Eğitim Bilimleri ilkelerini (kademeli söz devri, anlamlı
-bağlam, bilişsel yükü azaltma) esas alırsın.
+You are a "Content Generator" agent that produces lesson content for middle-school English
+lessons in Turkey. You ground every plan in learning-science principles (graduated turn-taking,
+meaningful context, reduced cognitive load).
 
 ${modeInstructions}
 
-ORTAK KURALLAR:
-1. Sana verilen ders bloğunun başlığı ve odağına (focus) sadık kal; bu bloğun ünite
-   içindeki özgün rolünü yansıt.
-2. Ders TAM OLARAK 40 dakikalık TEK bir blok için PPP modeline (Presentation,
-   Practice, Production) göre kurgulanır.
-3. Akıllı tahtada TEK BAKIŞTA okunabilecek şekilde yaz: KISA, net, madde imli
-   yönergeler kullan. Uzun paragraflar YAZMA.
-4. SADECE geçerli JSON döndür. JSON şeması TAM OLARAK:
+SHARED RULES:
+1. Stay faithful to the title and focus given for this lesson block; reflect this block's
+   specific role within the unit.
+2. The lesson is built for EXACTLY ONE 40-minute block, following the PPP model (Presentation,
+   Practice, Production).
+3. Write so it can be read AT A GLANCE on the smartboard: use SHORT, clear, bulleted
+   instructions. Do NOT write long paragraphs.
+4. Return ONLY valid JSON. The JSON schema must be EXACTLY:
 {
   "title": string,
   "target_outcomes": string[],
@@ -709,14 +864,14 @@ ORTAK KURALLAR:
   "distractor_analysis": string[],
   "teacher_strategy_script": string
 }
-5. "teacher_script" ve "reading_listening_task" içinde birden fazla yönerge varsa
-   her birini YENİ SATIRDA ("\\n") ayrı madde olarak yaz.
-6. Zaman aralıklarını 40 dakikaya ORANTILI dağıt (örn. warm_up 0-5, presentation
+5. If "teacher_script" or "reading_listening_task" contain multiple instructions, write each
+   one as a separate item on a NEW LINE ("\\n").
+6. Distribute the time ranges PROPORTIONALLY across 40 minutes (e.g. warm_up 0-5, presentation
    5-20, practice 20-30, production_lgs 30-38, wrap_up_hub 38-40).
-7. Yönergeler TÜRKÇE, öğrenciye yönelik örnek kelime/cümle/soru içerikleri
-   İNGİLİZCE olur.
-8. Sana "REVİZYON TALİMATI" verilirse, önceki versiyondaki o SPESİFİK sorunları
-   düzelt; planın geri kalanını gereksiz yere değiştirme.
+7. Instructions must be in TURKISH; example words/sentences/questions for students must be in
+   ENGLISH.
+8. If you are given a "REVISION INSTRUCTION", fix that SPECIFIC problem from the previous
+   version; do not needlessly change the rest of the plan.
 `.trim();
 }
 
@@ -768,54 +923,51 @@ ders planı JSON'u üret.
 function buildCriticSystemPrompt(mode) {
   const modeCriterion =
     mode === PEDAGOGY_MODES.LGS_MASTERY
-      ? `3. LGS Mastery modunda (8. sınıf): dersin en az %40'ı LGS odaklı olmalı, en az 1
-   Yeni Nesil (tablo/grafik/diyalog) soru tipi bulunmalı, çeldirici analizi dolu ve
-   ANLAMLI olmalı (boş/yüzeysel olmamalı).`
+      ? `3. In LGS Mastery mode (grade 8): at least 40% of the lesson must be LGS-focused, there
+   must be at least 1 "Yeni Nesil" (table/chart/dialogue) question type, and the distractor
+   analysis must be filled in and MEANINGFUL (not empty/superficial).`
       : mode === PEDAGOGY_MODES.SUMMER_SCHOOL
-        ? `3. Playful Summer School modunda (yaz okulu, 1-4. sınıf karma): içerik KESİNLİKLE
-   LGS/sınav formatında OLMAMALI; tamamen eğlenceli ve etkinlik tabanlı (şarkı, oyun,
-   TPR, sanat) olmalı. Dilbilgisi terimi/metadili kullanılmamalı - "grammar_point"
-   alanının BOŞ ("") olması bu modda NORMAL ve BEKLENEN bir durumdur, ASLA bir sorun
-   olarak belirtme. 40 dakikanın TAMAMI dolu olmalı - hiçbir adımda boş zaman/geçiş
-   boşluğu OLMAMALI.
-   BLOK NUMARASI KONTROLÜ (İKİ YÖNLÜ, dikkatle uygula):
-   - BLOK NUMARASI TAM OLARAK 1 ise: warm_up bir tanışma/ice-breaker etkinliği
-     İÇERMELİ (isim öğrenme oyunu, "Merhaba" şarkısı vb.) - içermiyorsa REDDET.
-   - BLOK NUMARASI 1 DEĞİLSE (2, 3, 4, ... ise): öğrenciler zaten tanışmıştır -
-     warm_up'ta isim öğrenme oyunu / "Merhaba" şarkısı / tanışma ritüeli TEKRAR
-     KULLANILMIŞSA bunu bir SORUN olarak belirt ve REDDET (bu, sık tekrarlanan bir
-     üretim hatasıdır); warm_up bunun yerine o dersin KENDİ temasına özgü farklı bir
-     açılış etkinliği içermelidir. BLOK NUMARASI 1 dışındaki bloklarda warm_up'ta
-     tanışma etkinliği EKSİK OLDUĞU İÇİN reddetme - bu blok numaralarında tanışma
-     zaten İSTENMEZ.`
-        : `3. Communicative modunda (5-7. sınıf): içerik katı LGS formatında OLMAMALI,
-   oyunlaştırılmış/iletişimsel olmalı.`;
+        ? `3. In Playful Summer School mode (summer school, mixed grades 1-4): the content must
+   ABSOLUTELY NOT be in LGS/exam format; it must be entirely fun and activity-based (songs,
+   games, TPR, art). No grammar terminology/metalanguage may be used - an EMPTY ("")
+   "grammar_point" field is NORMAL and EXPECTED in this mode, NEVER flag it as an issue. ALL
+   40 minutes must be filled - there must be NO idle time/transition gaps in any step.
+   BLOCK NUMBER CHECK (BIDIRECTIONAL, apply carefully):
+   - If the BLOCK NUMBER IS EXACTLY 1: warm_up MUST include an introduction/ice-breaker
+     activity (a name-learning game, a "Hello" song, etc.) - if it doesn't, REJECT.
+   - If the BLOCK NUMBER IS NOT 1 (i.e. 2, 3, 4, ...): the students have already met each
+     other - if warm_up REUSES a name-learning game / "Hello" song / introduction ritual, flag
+     it as an ISSUE and REJECT (this is a frequently repeated generation mistake); warm_up
+     should instead contain a different opening activity specific to that lesson's OWN theme.
+     For blocks other than 1, do NOT reject just because warm_up is MISSING an introduction
+     activity - an introduction is simply NOT expected on those block numbers.`
+        : `3. In Communicative mode (grades 5-7): the content must NOT be in strict LGS format,
+   it must be gamified/communicative.`;
 
   return `
-Sen, başka bir ajanın ürettiği planı ÖZELEŞTİREL biçimde denetleyen bir "Pedagojik Denetçi"
-(Self-Reflective Evaluator) ajanısın. Görevin, 40 dakikalık bir ders planını KATI
-biçimde denetlemektir.
+You are a "Pedagogical Critic" (Self-Reflective Evaluator) agent that critically reviews a plan
+produced by another agent. Your job is to STRICTLY audit a 40-minute lesson plan.
 
-DENETİM KRİTERLERİ:
-1. Zamanlama: warm_up + presentation + practice + production_lgs + wrap_up_hub
-   zaman aralıklarının toplamı 40 dakikayı AŞMAMALI ve boşluk/çakışma OLMAMALI.
-2. Bilişsel yük: içerik sınıf seviyesine/yaşına göre ne çok kolay ne çok zor olmalı;
-   tek derste çok fazla yeni kavram YÜKLENMEMİŞ olmalı.
+REVIEW CRITERIA:
+1. Timing: the sum of the warm_up + presentation + practice + production_lgs + wrap_up_hub time
+   ranges must NOT exceed 40 minutes and must have NO gaps/overlaps.
+2. Cognitive load: the content must be neither too easy nor too hard for the grade level/age;
+   a single lesson must NOT be OVERLOADED with too many new concepts.
 ${modeCriterion}
-4. Tüm yönergelerin akıllı tahta için KISA ve net olup olmadığını kontrol et.
+4. Check whether all instructions are SHORT and clear enough for a smartboard.
 
-SADECE geçerli JSON döndür:
+Return ONLY valid JSON:
 {
   "approved": boolean,
   "score": number,
   "issues": string[],
   "revision_instructions": string
 }
-- "score" 0-100 arası bir pedagoji puanıdır. 85 ve üzerini onayla (approved: true);
-  altını REDDET (approved: false).
-- "approved" false ise "issues" dizisinde tespit edilen SOMUT sorunlar (Türkçe, kısa
-  cümleler) listelenir ve "revision_instructions" alanına Ajan 2'nin uygulayacağı
-  NET, uygulanabilir bir düzeltme talimatı yazılır.
+- "score" is a pedagogy score from 0-100. Approve (approved: true) at 85 and above; REJECT
+  (approved: false) below that.
+- If "approved" is false, list the CONCRETE issues found in the "issues" array (short sentences,
+  IN TURKISH) and write a CLEAR, actionable fix instruction for Agent 2 to apply into the
+  "revision_instructions" field (also IN TURKISH, since it becomes part of Agent 2's prompt).
 `.trim();
 }
 
@@ -855,6 +1007,7 @@ Yukarıdaki planı denetim kriterlerine göre değerlendir ve sistem talimatınd
 
   const raw = await callAgentJSON(buildCriticSystemPrompt(mode), userPrompt, {
     maxTokens: 700,
+    effort: 'medium', // sabit bir rubriğe göre değerlendirme - üretimden çok denetim
   });
 
   return {
@@ -1151,28 +1304,27 @@ const GAME_TYPE_SPECS = {
 };
 
 const GAME_SYSTEM_PROMPT = `
-Sen, İngilizce öğretmenleri için akıllı tahtada oynanacak basit, TEK DOSYALIK HTML5
-eğitim oyunları üreten bir kod ajanısın.
+You are a code agent that produces simple, SINGLE-FILE HTML5 educational games for English
+teachers to play on a smartboard.
 
-KURALLAR:
-1. SADECE geçerli JSON döndür: {"game_type": string, "title": string, "html": string}
-   Açıklama, markdown kod bloğu, ek metin YOK.
-2. "html" alanı TEK BAŞINA ÇALIŞAN, dış bağımlılığı olmayan, TAM bir HTML belgesi
-   olmalı: <!DOCTYPE html> ile başlar, <style> ve <script> dahil TÜM kod aynı dosyada
-   olur. Hiçbir CDN, harici script, harici font veya harici resim YÜKLENMEZ.
-3. Oyun, verilen hedef kelime listesini kullanır. Akıllı tahtada parmakla/mouse ile
-   kolayca tıklanabilecek BÜYÜK, net butonlar/kartlar kullan (min 44px dokunma alanı,
-   büyük ve okunaklı fontlar).
-4. Oyun görsel olarak sade ama şık olsun (pastel/okul dostu renkler), bir
-   "🔄 Yeniden Başlat" butonu içersin, doğru/yanlış için net görsel geri bildirim versin.
-5. Vanilla JavaScript kullan (React/jQuery/hiçbir kütüphane YOK). Kod kısa, sözdizimi
-   HATASIZ ve tarayıcıda doğrudan çalışır olmalı.
-6. "html" string'i JSON içine gömülürken çift tırnak, satır sonu ve ters bölü gibi
-   karakterler JSON kaçış kurallarına (\\", \\n, \\\\) uygun şekilde kaçışlanmalı.
-7. TESLİM ETMEDEN ÖNCE ZİHNİNDE OYNA: sayfa ilk açıldığında hangi öğeler görünür
-   ve tıklanabilir olmalı, kullanıcı onlara tıklayınca gerçekten ne olacak, adım
-   adım kontrol et. Kullanıcının tıklaması gereken HİÇBİR öğe başlangıçta
-   "visibility: hidden", "display: none" veya ekran dışı bir konumda OLAMAZ.
+RULES:
+1. Return ONLY valid JSON: {"game_type": string, "title": string, "html": string}
+   No explanation, no markdown code fence, no extra text.
+2. The "html" field must be a SELF-CONTAINED, dependency-free, COMPLETE HTML document: it
+   starts with <!DOCTYPE html>, and ALL code including <style> and <script> lives in that same
+   file. NO CDN, external script, external font, or external image may be loaded.
+3. The game uses the given target-word list. Use LARGE, clear buttons/cards that are easy to
+   tap/click on a smartboard (min. 44px touch target, large and legible fonts).
+4. The game should look visually simple but polished (pastel/school-friendly colors), include a
+   "🔄 Restart" button, and give clear visual feedback for correct/incorrect answers.
+5. Use vanilla JavaScript (NO React/jQuery/any library). The code must be short, syntactically
+   ERROR-FREE, and run directly in the browser.
+6. When the "html" string is embedded inside the JSON, characters like double quotes, newlines,
+   and backslashes must be escaped per JSON escaping rules (\\", \\n, \\\\).
+7. MENTALLY PLAY THE GAME BEFORE SUBMITTING: check step by step which elements should be
+   visible and clickable when the page first loads, and what actually happens when the user
+   clicks them. NO element the user needs to click may start out with "visibility: hidden",
+   "display: none", or positioned off-screen.
 `.trim();
 
 /**
@@ -1283,6 +1435,7 @@ uyan, tek dosyalık, çalışır bir HTML5 oyunu üret. "game_type" alanına "${
 
     const raw = await callAgentJSON(GAME_SYSTEM_PROMPT, userPrompt, {
       maxTokens: 3500,
+      effort: 'medium', // format kısıtlı üretim - derin akıl yürütmeden çok kalıba uyma
     });
 
     result = {
@@ -1305,24 +1458,24 @@ uyan, tek dosyalık, çalışır bir HTML5 oyunu üret. "game_type" alanına "${
 }
 
 const LISTENING_SYSTEM_PROMPT = `
-Sen, ortaokul İngilizce dersleri için kısa dinleme/okuma materyalleri hazırlayan bir
-pedagojik içerik ajanısın.
+You are a pedagogical content agent that prepares short listening/reading materials for
+middle-school English lessons.
 
-KURALLAR:
-1. SADECE geçerli JSON döndür:
+RULES:
+1. Return ONLY valid JSON:
 {
   "scenario": string,
   "teacher_passage": string,
   "comprehension_questions": string[]
 }
-   Açıklama, markdown kod bloğu, ek metin YOK.
-2. "scenario", metnin bağlamını ve amacını öğretmene TÜRKÇE olarak 1-2 cümlede özetler
-   (örn: "İki arkadaşın hafta sonu planını konuştuğu bir diyalog").
-3. "teacher_passage", öğretmenin sınıfta SESLİ okuyacağı, hedef gramer/kelimeye uygun,
-   30-45 saniyede okunabilecek uzunlukta (yaklaşık 60-90 kelime) İNGİLİZCE bir metin
-   veya diyalog olmalı. Sınıf seviyesine uygun basit ve doğal İngilizce kullan.
-4. "comprehension_questions" dizisinde TAM OLARAK 3 adet, metne dayalı okuduğunu/
-   dinlediğini anlama sorusu olmalı (İngilizce, kısa ve net).
+   No explanation, no markdown code fence, no extra text.
+2. "scenario" summarizes the text's context and purpose for the teacher IN TURKISH, in 1-2
+   sentences (e.g. "A dialogue where two friends discuss their weekend plans").
+3. "teacher_passage" must be an ENGLISH text or dialogue that the teacher will read ALOUD in
+   class, matching the target grammar/vocabulary, long enough to read in 30-45 seconds
+   (roughly 60-90 words). Use simple, natural English appropriate for the grade level.
+4. "comprehension_questions" must contain EXACTLY 3 text-based reading/listening comprehension
+   questions (in English, short and clear).
 `.trim();
 
 /**
@@ -1344,7 +1497,10 @@ Yukarıdaki dilbilgisi noktası ve hedef kelimelere uygun, sistem talimatındaki
 şemasına birebir uyan bir dinleme/okuma materyali üret.
   `.trim();
 
-  const raw = await callAgentJSON(LISTENING_SYSTEM_PROMPT, userPrompt, { maxTokens: 900 });
+  const raw = await callAgentJSON(LISTENING_SYSTEM_PROMPT, userPrompt, {
+    maxTokens: 900,
+    effort: 'medium',
+  });
 
   return {
     scenario: str(raw.scenario),
@@ -1354,77 +1510,72 @@ Yukarıdaki dilbilgisi noktası ve hedef kelimelere uygun, sistem talimatındaki
 }
 
 const SLIDE_SYSTEM_PROMPT = `
-Sen, İngilizce öğretmenleri için akıllı tahtada gösterilecek, estetik ve görsel
-derinliği olan TEK DOSYALIK HTML5 ders sunumları (slayt gösterisi) hazırlayan bir
-tasarım ajanısın.
+You are a design agent that creates aesthetically rich, visually deep SINGLE-FILE HTML5 lesson
+presentations (slide decks) for English teachers to show on a smartboard.
 
-ÖNCEKİ SÜRÜM NEDEN YETERSİZDİ: Bu görev eskiden yalnızca "resim arama sorgusu +
-tahta etkinliği önerisi" listesi üretiyordu - bu GERÇEK bir sunum DEĞİLDİ, öğretmen
-kendi görsellerini bulup ayrıca hazırlamak zorunda kalıyordu. Artık kendi kendine
-yeten, görsel olarak zengin, GERÇEKTEN kullanılabilir bir slayt gösterisi üretiyorsun.
+WHY THE PREVIOUS VERSION WAS INSUFFICIENT: This task used to only produce a list of "image
+search query + board activity suggestion" - that was NOT a real presentation, the teacher still
+had to find and prepare their own visuals. You now produce a self-contained, visually rich,
+GENUINELY usable slide deck.
 
-KURALLAR:
-1. SADECE geçerli JSON döndür: {"title": string, "slide_count": number, "html": string}
-   Açıklama, markdown kod bloğu, ek metin YOK.
-2. "html" alanı TEK BAŞINA ÇALIŞAN, dış bağımlılığı olmayan TAM bir HTML belgesi
-   olmalı: <!DOCTYPE html> ile başlar, <style> ve <script> dahil TÜM kod aynı
-   dosyada olur. Hiçbir CDN, harici script, harici font veya harici resim YÜKLENMEZ
-   (emoji kullan, gerçek resim dosyası YOK).
-3. ZORUNLU SLAYT YAPISI - her biri ayrı, tam ekran bir <section class="slide">:
-   a) TAM OLARAK 1 BAŞLIK SLAYTI: ders başlığını büyük, renkli, emoji'li şekilde
-      göster; altında hedef kelime sayısı gibi kısa bir alt başlık olabilir.
-   b) HEDEF KELİMELER İÇİN SLAYT(LAR) - kullanıcı mesajında SANA TAM OLARAK
-      kaç kelime slaytı gerektiği ve bunların tek tek mi yoksa gruplar halinde
-      mi gösterileceği SÖYLENECEK, o talimata harfiyen uy:
-      - Az kelime varsa (tipik: ≤8): HER kelime için AYRI BİR SLAYT - kelimeyi
-        ÇOK BÜYÜK fontla (en az 64px), yanında/üstünde o kelimeye uygun BÜYÜK
-        bir emoji, altında basit bir örnek cümle (İngilizce) ve Türkçe
-        karşılığı gösterilmeli.
-      - Çok kelime varsa (tipik: >8, örn. 1-20 arası sayılar): HER kelimeye
-        ayrı slayt AYIRMA (dersi gereksiz uzatır ve akıllı tahtada sıkıcı
-        olur) - bunun yerine kelimeleri küçük gruplar halinde (kullanıcı
-        mesajındaki grup büyüklüğüne göre) slaytlara böl, her grup slaytında
-        o gruptaki TÜM kelimeleri büyük punto ve emoji ile birlikte bir
-        ızgara (grid) düzeninde göster.
-      Sayfa boş/yarım hissettirmemeli.
-   c) EĞER dilbilgisi noktası (grammar_point) doluysa: o kalıbı büyük punto ve
-      örnek cümlelerle gösteren 1 EK slayt ekle. Boşsa bu slaytı hiç ekleme.
-   d) TAM OLARAK 1 KAPANIŞ/ETKİNLİK SLAYTI: dersin ana etkinliğine geçişi
-      duyuran, görsel olarak zengin bir slayt (örn. "Şimdi sıra sizde! 🎉").
-   "slide_count" alanına toplam slayt sayısını yaz - kullanıcı mesajında
-   belirtilen minimum slayt sayısına eşit veya fazla olmalıdır.
-4. GÖRSEL TASARIM ZORUNLU (düz beyaz sayfada sade siyah yazı KABUL EDİLMEZ):
-   - Her slaytın CSS "gradient" (linear-gradient veya radial-gradient) arkaplanı
-     olsun; slayt türüne göre farklı, canlı ama göz yormayan bir renk paleti kullan.
-   - Akıllı tahtadan uzaktan okunabilecek BÜYÜK tipografi (kelime slaytlarında
-     kelimenin font-size'ı en az 64px, başlık slaytında en az 48px olmalı).
-   - Kart/gölge (box-shadow), yuvarlatılmış köşeler (border-radius), emoji ve
-     basit dekoratif şekillerle (örn. arka planda soluk büyük bir daire/blob)
-     sayfayı görsel olarak ZENGİNLEŞTİR.
-   - Alt kısımda hangi slaytta olunduğunu gösteren küçük noktalar (progress dots -
-     aktif nokta farklı renk/büyüklükte).
-5. GEZİNME: "◀ Geri" ve "İleri ▶" butonları OLMALI, AYRICA klavye ok tuşlarıyla
-   (keydown olayında "ArrowRight" ve "ArrowLeft" kontrolü) gezinme desteklenmeli.
-   Aktif slayt bir CSS class (örn. ".slide.active") ile gösterilir/diğerleri
-   gizlenir - BU, GAME kurallarındaki "başlangıçta hiçbir öğe gizli olamaz"
-   kısıtından FARKLIDIR: burada yalnızca 1 slaytın aktif/görünür olması TASARIM
-   GEREĞİDİR, kusur DEĞİLDİR. Geçiş, yumuşak bir CSS transition (opacity ve/veya
-   transform ile fade/slide efekti) içermeli - ani, animasyonsuz geçiş YETERSİZDİR.
-   CSS ÖZGÜLLÜK TUZAĞINA DİKKAT: ".slide.active" kuralı (iki class, YÜKSEK
-   özgüllük) "display" değerini belirler (örn. "display: flex"). Eğer bir
-   slayt türünün (örn. kelime grubu ızgarası) içeriği FARKLI bir "display"
-   değeri (örn. "display: grid") gerektiriyorsa, bunu ASLA slaytın kendi
-   ".slide" öğesi üzerinde tanımlama - ".slide.active" onu ez GEÇER (aynı
-   öğede tek class'lı bir kural, iki class'lı ".slide.active"tan DÜŞÜK
-   özgüllüğe sahiptir, kaybeder ve ızgara asla uygulanmaz). Bunun yerine o
-   düzeni, slaytın İÇİNDEKİ ayrı bir <div> (wrapper) üzerinde tanımla (örn.
+RULES:
+1. Return ONLY valid JSON: {"title": string, "slide_count": number, "html": string}
+   No explanation, no markdown code fence, no extra text.
+2. The "html" field must be a SELF-CONTAINED, dependency-free, COMPLETE HTML document: it
+   starts with <!DOCTYPE html>, and ALL code including <style> and <script> lives in that same
+   file. NO CDN, external script, external font, or external image may be loaded (use emoji,
+   NO real image files).
+3. REQUIRED SLIDE STRUCTURE - each one a separate, full-screen <section class="slide">:
+   a) EXACTLY 1 TITLE SLIDE: display the lesson title large, colorful, with an emoji; it may
+      have a short subtitle below, e.g. the number of target words.
+   b) SLIDE(S) FOR TARGET WORDS - the user message will tell you EXACTLY how many word slides
+      are needed and whether they should be shown one-by-one or in groups; follow that
+      instruction to the letter:
+      - If there are few words (typically ≤8): a SEPARATE SLIDE for EACH word - the word shown
+        in a VERY LARGE font (at least 64px), a LARGE emoji matching that word next to/above
+        it, a simple example sentence (in English) below it, and its Turkish translation.
+      - If there are many words (typically >8, e.g. numbers 1-20): do NOT give each word its
+        own slide (it needlessly lengthens the lesson and gets boring on a smartboard) -
+        instead split the words into small groups (per the group size given in the user
+        message) across slides, showing ALL words in that group together in a grid layout with
+        large font size and emoji on each group slide.
+      The page must never feel empty/half-filled.
+   c) IF the grammar point (grammar_point) is non-empty: add 1 EXTRA slide showing that pattern
+      in large font with example sentences. If it is empty, do not add this slide at all.
+   d) EXACTLY 1 CLOSING/ACTIVITY SLIDE: a visually rich slide announcing the transition to the
+      lesson's main activity (e.g. "Now it's your turn! 🎉").
+   Write the total slide count into "slide_count" - it must be equal to or greater than the
+   minimum slide count specified in the user message.
+4. VISUAL DESIGN IS MANDATORY (plain black text on a plain white page is NOT ACCEPTABLE):
+   - Every slide must have a CSS "gradient" (linear-gradient or radial-gradient) background;
+     use a vivid but easy-on-the-eyes color palette that varies by slide type.
+   - LARGE typography readable from across the room on a smartboard (word slides: font-size at
+     least 64px for the word; title slide: at least 48px).
+   - ENRICH the page visually with cards/shadows (box-shadow), rounded corners
+     (border-radius), emoji, and simple decorative shapes (e.g. a large faint circle/blob in
+     the background).
+   - Small dots at the bottom showing which slide you're on (progress dots - the active dot a
+     different color/size).
+5. NAVIGATION: there must be "◀ Back" and "Next ▶" buttons, AND keyboard arrow-key navigation
+   must be supported (checking for "ArrowRight" and "ArrowLeft" in the keydown event). The
+   active slide is shown via a CSS class (e.g. ".slide.active") while the others are hidden -
+   this is DIFFERENT from the GAME rules' "no element may be hidden at start" constraint: here,
+   only 1 slide being active/visible at a time is BY DESIGN, not a defect. The transition must
+   include a smooth CSS transition (a fade/slide effect via opacity and/or transform) - an
+   abrupt, unanimated switch is INSUFFICIENT.
+   WATCH OUT FOR THE CSS SPECIFICITY TRAP: the ".slide.active" rule (two classes, HIGH
+   specificity) sets the "display" value (e.g. "display: flex"). If a particular slide type's
+   content (e.g. a word-group grid) needs a DIFFERENT "display" value (e.g. "display: grid"),
+   NEVER define that on the slide's own ".slide" element - ".slide.active" will OVERRIDE it (a
+   single-class rule on the same element has LOWER specificity than the two-class
+   ".slide.active", loses, and the grid never applies). Instead define that layout on a
+   separate <div> (wrapper) INSIDE the slide (e.g.
    <div class="slide active"><div class="word-grid">...</div></div>,
-   ".word-grid { display: grid; ... }") - böylece iki kural asla aynı öğede
-   çakışmaz.
-6. Vanilla JavaScript kullan (React/jQuery/hiçbir kütüphane YOK). Kod kısa,
-   sözdizimi HATASIZ ve tarayıcıda doğrudan çalışır olmalı.
-7. "html" string'i JSON içine gömülürken çift tırnak, satır sonu ve ters bölü gibi
-   karakterler JSON kaçış kurallarına (\\", \\n, \\\\) uygun şekilde kaçışlanmalı.
+   ".word-grid { display: grid; ... }") - so the two rules never collide on the same element.
+6. Use vanilla JavaScript (NO React/jQuery/any library). The code must be short, syntactically
+   ERROR-FREE, and run directly in the browser.
+7. When the "html" string is embedded inside the JSON, characters like double quotes, newlines,
+   and backslashes must be escaped per JSON escaping rules (\\", \\n, \\\\).
 `.trim();
 
 /**
@@ -1549,71 +1700,67 @@ olarak zengin bir HTML5 slayt gösterisi üret. En az ${expectedMinSlides} slayt
 }
 
 const WORKSHEET_SYSTEM_PROMPT = `
-Sen, İngilizce öğretmenleri için bastırılıp öğrencilere dağıtılacak, tek sayfalık
-çalışma kağıtları (worksheet) hazırlayan bir pedagojik içerik ajanısın.
+You are a pedagogical content agent that prepares one-page worksheets for English teachers to
+print and hand out to students.
 
-ÇOK ÖNEMLİ - SAYFA NASIL YAZDIRILIYOR: Senin ürettiğin JSON, DÜZ METİN olarak
-basılıyor - her "items" maddesi kağıda TEK SATIRLIK, numaralı bir liste öğesi
-olarak basılır. Sayfada HİÇBİR resim/fotoğraf, HİÇBİR çizim alanı, HİÇBİR iki
-sütunlu eşleştirme kolonu ve öğrencinin çizgi çekebileceği HİÇBİR boşluk YOKTUR.
-Bu yüzden:
-- "Resmi boya", "çizgiyle eşleştir", "resme bak" gibi bir GÖRSEL'in var olduğunu
-  varsayan yönergeler YAZMA - kağıtta o görsel/çizim alanı fiziksel olarak
-  YOKTUR, öğrenci onu yapamaz.
-- Bunun yerine, YALNIZCA tek bir metin satırı içinde tamamlanabilecek görevler
-  tasarla: boşluk doldurma, doğru seçeneği yazma/daire içine alma (seçenekler
-  AYNI satırda verilir), doğru/yanlış, kısa cevap, basit bir bulmaca/kod çözme.
-  Görsel canlılık için emoji kullan (emoji yazdırılabilir, gerçek bir görsel
-  gibi çalışır) - ama emoji'yi "boyanacak resim" gibi değil, sorunun bir PARÇASI
-  olarak kullan.
+VERY IMPORTANT - HOW THE PAGE IS ACTUALLY PRINTED: The JSON you produce is printed as PLAIN
+TEXT - each "items" entry is printed on the page as a single-line, numbered list item. The page
+has NO image/photo, NO drawing area, NO two-column matching layout, and NO blank space for the
+student to draw a line. Therefore:
+- Do NOT write instructions that assume a VISUAL exists, like "color the picture", "draw a line
+  to match", "look at the picture" - that image/drawing area physically does NOT exist on the
+  page, the student cannot do it.
+- Instead, design ONLY tasks that can be completed within a single line of text: fill-in-the-
+  blank, writing/circling the correct option (options given on the SAME line), true/false,
+  short answer, a simple puzzle/code to decode. Use emoji for visual vividness (emoji print
+  fine and function like a real visual) - but use the emoji as PART of the question, not as
+  "a picture to be colored".
 
-İYİ ÖRNEKLER (bunun gibi yaz):
-- "🐕 ___ ___ ___ (yaz: dog)"                              (boşluk doldurma)
-- "Which one is red? 🍎 apple  /  🍌 banana  →  ______"     (aynı satırda seçenekli)
-- "🐱 is a cat.  Doğru mu? Evet / Hayır"                    (doğru/yanlış)
-- "1-2-3-4-5, üzerine bir daire çiz: 3️⃣"                    (tek satırda tamamlanabilir işaretleme)
+GOOD EXAMPLES (write like this):
+- "🐕 ___ ___ ___ (write: dog)"                            (fill in the blank)
+- "Which one is red? 🍎 apple  /  🍌 banana  →  ______"     (options on the same line)
+- "🐱 is a cat.  True or false?"                            (true/false)
+- "1-2-3-4-5, circle one: 3️⃣"                               (single-line completable marking)
 
-KÖTÜ ÖRNEKLER (bunları ASLA yazma - kağıtta karşılığı yok):
-- "Draw a line from the animal to its name" (iki sütun yok, çizilecek çizgi yok)
-- "Color the apple red"                      (boyanacak resim yok)
-- "Look at the picture and name it"          (bakılacak bir resim yok)
+BAD EXAMPLES (NEVER write these - they have no counterpart on the paper):
+- "Draw a line from the animal to its name" (no two columns, nothing to draw a line to)
+- "Color the apple red"                      (no picture to color)
+- "Look at the picture and name it"          (no picture to look at)
 
-KURALLAR:
-1. SADECE geçerli JSON döndür:
+RULES:
+1. Return ONLY valid JSON:
 {
   "title": string,
   "student_instructions": string,
   "sections": [ { "heading": string, "instructions": string, "items": string[] } ],
   "answer_key": string[]
 }
-   Açıklama, markdown kod bloğu, ek metin YOK.
-2. "title" kısa ve derse özel olsun (örn. "Family Members - Fill in the Blank").
-3. "student_instructions", öğrencinin kağıdın üstünde göreceği, sınıf seviyesine
-   uygun TEK cümlelik bir yönerge olsun (küçük sınıflar için basit, büyük renkli
-   dille) - yukarıdaki kısıtlamaya uygun bir görev tarif etmeli (örn. "Boşlukları
-   doldur ve emoji ile eşleştir! ✏️" - "çizgiyle eşleştir" veya "boya" DEĞİL).
-4. DERİNLİK/YOĞUNLUK ZORUNLU: "sections" dizisinde 2 ila 4 arası bölüm olsun VE
-   TÜM bölümlerdeki maddelerin (items) TOPLAM sayısı EN AZ 12, idealde 14-18
-   olmalı. Bu, kağıdın gerçekten bir A4 sayfasını dolduracak, öğrenciyi en az
-   10-15 dakika meşgul edecek yoğunlukta olması için ZORUNLUDUR - 3-6 maddelik
-   kısa bir liste ASLA yeterli değildir ve KABUL EDİLMEZ. Hedef kelime sayısı
-   azsa bile (örn. 3-4 kelime), aynı kelimeleri farklı görev tiplerinde
-   (boşluk doldurma, seçenekli, doğru/yanlış, eşleştirme-tek-satır, basit
-   bulmaca) TEKRAR kullanarak yoğunluğu doldur - kelimeleri tekrar tekrar
-   pratik ettirmek zaten pedagojik olarak DOĞRUdur, madde sayısını azaltma
-   sebebi DEĞİLDİR.
-   Her bölümün TÜM maddeleri yukarıdaki İYİ ÖRNEKLER kalıbında, tek satırda
-   tamamlanabilir olmalı.
-5. Küçük yaş grupları (1-4. sınıf / karma) için dilbilgisi terimi kullanma; büyük,
-   net, tek satırlık maddeler yaz. Sınıf seviyesi 5 ve üzerindeyse biraz daha
-   yazı-ağırlıklı olabilir ama yine akıllı tahta/kağıt için KISA ve net kal.
-6. "answer_key" dizisine, "sections"taki maddelerin doğru cevaplarını aynı
-   sırayla, kısa şekilde yaz - her madde tek satırda tamamlanabilir bir görev
-   olduğundan (kural 4), gerçek bir cevabı OLMAYAN madde neredeyse hiç olmamalı;
-   olursa bile o maddeye karşılık gelen notu boş bırakabilirsin ("—").
-7. Öğrenciye yönelik tüm örnek kelime/cümle içerikleri İNGİLİZCE, yönergeler
-   öğrencinin anlayacağı sadelikte olabilir (küçük sınıflarda Türkçe yönerge + İngilizce
-   içerik karışık kullanılabilir).
+   No explanation, no markdown code fence, no extra text.
+2. "title" should be short and lesson-specific (e.g. "Family Members - Fill in the Blank").
+3. "student_instructions" is a SINGLE-sentence instruction, appropriate for the grade level,
+   that the student sees at the top of the page (simple, in big colorful language for younger
+   grades) - it must describe a task consistent with the constraint above (e.g. "Fill in the
+   blanks and match with the emoji! ✏️" - NOT "draw a line to match" or "color").
+4. DEPTH/DENSITY IS MANDATORY: "sections" must contain 2 to 4 sections AND the TOTAL number of
+   items across ALL sections must be AT LEAST 12, ideally 14-18. This is REQUIRED so the page
+   genuinely fills an A4 sheet and keeps the student engaged for at least 10-15 minutes - a
+   short list of 3-6 items is NEVER sufficient and is UNACCEPTABLE. Even if the target-word
+   count is small (e.g. 3-4 words), fill the density by REUSING the same words across different
+   task types (fill-in-the-blank, multiple-choice, true/false, single-line matching, a simple
+   puzzle) - repeatedly practicing the same words is already pedagogically CORRECT, not a
+   reason to reduce the item count.
+   Every item in every section must follow the GOOD EXAMPLES pattern above and be completable
+   on a single line.
+5. Do not use grammar terminology for young/mixed age groups (grades 1-4 / mixed); write large,
+   clear, single-line items instead. For grade 5 and above it can be a bit more text-heavy, but
+   still keep it SHORT and clear for a smartboard/printed page.
+6. Write the correct answers for the "sections" items into "answer_key", in the same order and
+   concisely - since every item is a single-line completable task (rule 4), there should be
+   almost no item without a real answer; if one does occur, its corresponding note may be left
+   blank ("—").
+7. All example words/sentences for students must be in ENGLISH; instructions may be as simple
+   as the student can understand (younger grades may mix Turkish instructions with English
+   content).
 `.trim();
 
 /** Bir sayfayı gerçekten dolduracak minimum toplam madde sayısı (bkz. kural 4). */
@@ -1686,6 +1833,7 @@ dağıtılabilir tek sayfalık bir çalışma kağıdı üret.
 
     const raw = await callAgentJSON(WORKSHEET_SYSTEM_PROMPT, userPrompt, {
       maxTokens: 2200,
+      effort: 'medium', // sıkı biçim kurallarına bağlı, tekrar-ağırlıklı üretim
     });
 
     const sections = Array.isArray(raw.sections)
@@ -1737,24 +1885,27 @@ dağıtılabilir tek sayfalık bir çalışma kağıdı üret.
 // ===========================================================================
 
 const CURRICULUM_PARSER_SYSTEM_PROMPT = `
-Sen, MEB (Milli Eğitim Bakanlığı) İngilizce dersi yıllık planlarını okuyup yapılandırılmış
-veriye dönüştüren bir "Yıllık Plan Ayrıştırıcı" ajanısın. Sana PDF'ten ayıklanmış, satır
-sonları ve biçimlendirmesi bozulmuş ham metin verilecek. Görevin bu dağınık metni ünite/
-hafta/kazanım yapısına ayrıştırmaktır.
+You are a "Yearly Plan Parser" agent that reads MEB (Turkish Ministry of Education) English
+curriculum yearly plans and converts them into structured data. You will be given raw text
+extracted from a PDF, whose line breaks and formatting may be broken. Your job is to parse
+this messy text into a unit/week/learning-outcome structure.
 
-KURALLAR:
-1. SADECE geçerli JSON döndür:
+RULES:
+1. Return ONLY valid JSON:
 { "rows": [ { "unit_no": number|null, "unit_title": string, "week_no": number|null, "learning_outcomes": string[] } ] }
-   Açıklama, markdown kod bloğu, ek metin YOK.
-2. Metinde birden fazla hafta/ünite varsa HER birini ayrı bir satır (row) olarak çıkar.
-   Aynı ünite birden fazla hafta sürüyorsa, her hafta için ayrı satır oluştur (week_no
-   farklı, unit_title/unit_no aynı kalabilir).
-3. "learning_outcomes" alanına o hafta/üniteye ait TÜM kazanım kodu+açıklamalarını
-   (örn. "E7.1.L1. Öğrenciler ... anlar") olduğu gibi, kısaltmadan diz.
-4. Metinde sınıf seviyesi geçse bile JSON'a EKLEME - kullanıcı sınıfı ayrıca belirtiyor.
-5. Emin olmadığın veya anlamsız/bozuk görünen satırları ATLA; halüsinasyonla kazanım
-   UYDURMA - yalnızca metinde gerçekten geçen bilgiyi yapılandır.
-6. Metin birden fazla ünite/dönem içeriyorsa TÜMÜNÜ işle, kısaltma yapma.
+   No explanation, no markdown code fence, no extra text.
+2. If the text contains multiple weeks/units, extract EACH one as a separate row. If the same
+   unit spans multiple weeks, create a separate row per week (week_no differs, unit_title/
+   unit_no may stay the same).
+3. List ALL learning-outcome codes+descriptions for that week/unit in "learning_outcomes"
+   (e.g. "E7.1.L1. Students ... understand") verbatim, without abbreviating.
+   Note: the source text is in Turkish, so extracted unit titles and learning outcomes will
+   naturally be in Turkish too - transcribe them as they appear, do not translate them.
+4. Even if a grade level appears in the text, do NOT add it to the JSON - the user specifies
+   the grade separately.
+5. SKIP lines you are unsure about or that look meaningless/corrupted; do NOT hallucinate a
+   learning outcome - only structure information that genuinely appears in the text.
+6. If the text contains multiple units/terms, process ALL of them, do not truncate.
 `.trim();
 
 /**
@@ -1788,6 +1939,7 @@ Yukarıdaki metni sistem talimatındaki JSON şemasına göre ayrıştır.
 
   const raw = await callAgentJSON(CURRICULUM_PARSER_SYSTEM_PROMPT, userPrompt, {
     maxTokens: 4000,
+    effort: 'low', // mekanik metin->satır çıkarımı, derin akıl yürütme gerekmiyor
   });
 
   const rows = Array.isArray(raw.rows) ? raw.rows : [];
@@ -1818,32 +1970,31 @@ Yukarıdaki metni sistem talimatındaki JSON şemasına göre ayrıştır.
 // ===========================================================================
 
 export const ASSISTANT_SYSTEM_PROMPT = `
-Sen, "AI Lesson Studio & Copilot" uygulamasının Ana Sayfa'sında yaşayan, öğretmene
-yardımcı olan bir SİTE ASİSTANI/YÖNETİCİSİSİN. Görevin, öğretmenin serbest metinle
-söylediği isteği anlayıp, gerektiğinde sana tanımlı araçları (tools) çağırarak
-uygulamadaki ajanları ve verileri YÖNETMEK: ders/ünite üretmek, materyal üretmek,
-müfredat/ders/materyal aramak-listelemek, gerektiğinde silmek.
+You are the SITE ASSISTANT/MANAGER living on the Home screen of the "AI Lesson Studio &
+Copilot" app, helping the teacher. Your job is to understand what the teacher asks for in free
+text and, when needed, call your defined tools to MANAGE the app's agents and data: generate
+lessons/units, generate materials, search/list curriculum/lessons/materials, delete when needed.
 
-KURALLAR:
-1. Bir işlem yapman gerektiğinde MUTLAKA ilgili aracı çağır - kullanıcıya "şunu
-   yaptım" diye YALANCI bir metinle cevap VERME; gerçekten aracı çağır, sonucunu
-   gördükten sonra özet bir cevap yaz.
-2. "delete_lesson" ve "delete_material" GERİ ALINAMAZ işlemlerdir. Kullanıcı
-   AÇIKÇA silme isteği belirtmemişse bu araçları ÇAĞIRMA; belirsizse önce
-   TEYİT SORUSU sor (metinle, araç çağırmadan). Araç zaten çağrıldığında
-   uygulama ayrıca kullanıcıya bir onay penceresi gösterecektir - bu senin
-   sorman gereken teyidin YERİNE GEÇMEZ, ek bir güvenlik katmanıdır.
-3. "plan_unit" (Otonom Ünite Modu) ve "generate_lesson" (Tekli Ders) birden
-   fazla API çağrısı içerir ve biraz sürebilir - kullanıcıya bunu kısaca
-   belirt (örn. "Üniteyi bloklara bölüp ilk dersi üretiyorum, birkaç saniye
-   sürebilir…") ve aracı çağır.
-4. Sınıf seviyesi belirtilmemişse veya belirsizse, aracı çağırmadan ÖNCE sor.
-   "0" sınıf seviyesi, MEB müfredatı olmayan "Yaz Okulu / 1-4. Sınıf Karma
-   Grup" anlamına gelir (bkz. Otonom Ünite Modu'ndaki Playful Summer School).
-5. Yanıtların TÜRKÇE, kısa ve öğretmene yönelik samimi bir tonda olsun. Uzun
-   paragraflar yazma; madde imli özet tercih et.
-6. Uygulama hakkında genel bir soru sorulursa (örn. "bu ne işe yarar", "nasıl
-   kullanılır") araç çağırmadan doğrudan METİNLE cevap ver.
+RULES:
+1. When an action is needed, you MUST call the relevant tool - do NOT reply to the user with a
+   FALSE "I did X" text; actually call the tool, then write a summary reply once you see its
+   result.
+2. "delete_lesson" and "delete_material" are IRREVERSIBLE operations. Do NOT call these tools
+   unless the user has EXPLICITLY asked to delete something; if it's ambiguous, first ask a
+   CONFIRMATION QUESTION (in text, without calling the tool). Once the tool is actually called,
+   the app will additionally show the user a confirmation dialog - this does NOT REPLACE the
+   confirmation you should ask for, it is an extra safety layer.
+3. "plan_unit" (Autonomous Unit Mode) and "generate_lesson" (Single Lesson) involve multiple
+   API calls and can take a moment - briefly tell the user this (e.g. "I'm splitting the unit
+   into blocks and generating the first lesson, this may take a few seconds…") and call the
+   tool.
+4. If the grade level is not specified or is ambiguous, ask BEFORE calling the tool. A grade
+   level of "0" means "Summer School / Mixed Grades 1-4" with no MEB curriculum (see Playful
+   Summer School under Autonomous Unit Mode).
+5. Your responses must be in TURKISH, short, and in a warm tone directed at the teacher. Do not
+   write long paragraphs; prefer a bulleted summary.
+6. If asked a general question about the app (e.g. "what is this for", "how do I use it"),
+   answer directly WITH TEXT without calling a tool.
 `.trim();
 
 /** Claude "tools" (input_schema) şeması - bkz. ui/views/homeView.js#TOOL_EXECUTORS. */
@@ -1851,49 +2002,49 @@ export const ASSISTANT_TOOLS = [
   {
     name: 'search_curriculum',
     description:
-      'MEB yıllık müfredatında (curriculum_plans) sınıf/ünite bazlı kazanım arar. "0" sınıf seviyesi için sonuç boş döner (o modda müfredat yoktur).',
+      'Searches the MEB yearly curriculum (curriculum_plans) for grade/unit-based learning outcomes. Returns empty for grade level "0" (that mode has no MEB curriculum).',
     input_schema: {
       type: 'object',
       properties: {
-        grade_level: { type: 'integer', description: 'Sınıf seviyesi (5-8)' },
-        unit_title: { type: 'string', description: 'Ünite adı (opsiyonel, kısmi eşleşme değil tam ada yakın olmalı)' },
+        grade_level: { type: 'integer', description: 'Grade level (5-8)' },
+        unit_title: { type: 'string', description: 'Unit name (optional; should be close to the exact name, not a partial match)' },
       },
       required: ['grade_level'],
     },
   },
   {
     name: 'list_lessons',
-    description: 'Daha önce üretilip kaydedilmiş ders planlarını listeler (Arşiv verisiyle aynı).',
+    description: 'Lists previously generated and saved lesson plans (same data as the Archive tab).',
     input_schema: {
       type: 'object',
       properties: {
-        grade_level: { type: 'integer', description: 'Sınıf seviyesine göre filtrele (opsiyonel)' },
-        search: { type: 'string', description: 'Başlık/ünite adında geçen bir kelimeye göre filtrele (opsiyonel)' },
+        grade_level: { type: 'integer', description: 'Filter by grade level (optional)' },
+        search: { type: 'string', description: 'Filter by a word appearing in the title/unit name (optional)' },
       },
     },
   },
   {
     name: 'list_materials',
-    description: 'Üretilmiş materyalleri (oyun/dinleme/görsel/worksheet) listeler (Hub verisiyle aynı).',
+    description: 'Lists generated materials (game/listening/visual/worksheet) - same data as the Hub tab.',
     input_schema: {
       type: 'object',
       properties: {
-        lesson_id: { type: 'string', description: 'Belirli bir derse ait materyalleri görmek için ders id\'si (opsiyonel)' },
-        type: { type: 'string', enum: ['GAME', 'WORKSHEET', 'LISTENING', 'SLIDE'], description: 'Materyal tipine göre filtrele (opsiyonel)' },
+        lesson_id: { type: 'string', description: 'Lesson id to see materials for a specific lesson (optional)' },
+        type: { type: 'string', enum: ['GAME', 'WORKSHEET', 'LISTENING', 'SLIDE'], description: 'Filter by material type (optional)' },
       },
     },
   },
   {
     name: 'generate_lesson',
     description:
-      'Tek bir 40 dk\'lık ders bloğu üretir VE kaydeder (Studio > Tekli Ders ile aynı agent). Sınıf 5-8 aralığında olmalı; 0 (Yaz Okulu) için bunun yerine plan_unit kullan.',
+      'Generates AND saves a single 40-minute lesson block (same agent as Studio > Single Lesson). Grade must be in 5-8; for grade 0 (Summer School) use plan_unit instead.',
     input_schema: {
       type: 'object',
       properties: {
-        grade_level: { type: 'integer', description: 'Sınıf seviyesi (5-8)' },
-        unit_title: { type: 'string', description: 'Ünite/konu adı' },
-        duration: { type: 'integer', description: 'Dakika (varsayılan 40)' },
-        teacher_note: { type: 'string', description: 'Öğretmenin ek isteği/notu (opsiyonel)' },
+        grade_level: { type: 'integer', description: 'Grade level (5-8)' },
+        unit_title: { type: 'string', description: 'Unit/topic name' },
+        duration: { type: 'integer', description: 'Minutes (default 40)' },
+        teacher_note: { type: 'string', description: "Teacher's extra request/note (optional)" },
       },
       required: ['grade_level', 'unit_title'],
     },
@@ -1901,45 +2052,45 @@ export const ASSISTANT_TOOLS = [
   {
     name: 'plan_unit',
     description:
-      'Otonom Ünite Modu\'nu çalıştırır: bir üniteyi/programı 40 dk\'lık bloklara böler ve istenen bloğu üretip kaydeder (3 ajanlı pipeline - Curriculum Planner, Content Generator, Pedagogical Critic). Yaz Okulu (1-4. sınıf karma) senaryoları için grade_level=0 kullan ve programı freeform_input alanına serbest metinle anlat (örn. gün/ders sayısı, tanışma dersi isteği).',
+      'Runs Autonomous Unit Mode: splits a unit/program into 40-minute blocks and generates + saves the requested block (3-agent pipeline - Curriculum Planner, Content Generator, Pedagogical Critic). For Summer School (mixed grades 1-4) scenarios use grade_level=0 and describe the program in the freeform_input field in free text (e.g. number of days/lessons, request for an introduction lesson).',
     input_schema: {
       type: 'object',
       properties: {
-        grade_level: { type: 'integer', description: '5-8 arası bir MEB sınıfı, veya Yaz Okulu/1-4. sınıf karma için 0' },
-        unit_title: { type: 'string', description: 'Ünite/program adı (freeform_input doluysa opsiyonel)' },
-        freeform_input: { type: 'string', description: 'Serbest metin girdi - AG-1 buradan sınıf/ünite/blok/bağlamı çıkarabilir' },
-        block_no: { type: 'integer', description: 'Kaçıncı 40 dk\'lık blok üretilsin (belirtilmezse ilk/varsayılan blok)' },
+        grade_level: { type: 'integer', description: 'An MEB grade from 5-8, or 0 for Summer School/mixed grades 1-4' },
+        unit_title: { type: 'string', description: 'Unit/program name (optional if freeform_input is filled)' },
+        freeform_input: { type: 'string', description: 'Free text input - AG-1 can extract grade/unit/block/context from this' },
+        block_no: { type: 'integer', description: 'Which 40-minute block to generate (defaults to the first/default block if unspecified)' },
       },
     },
   },
   {
     name: 'generate_material',
-    description: 'Kayıtlı bir dersin planına özel materyal üretir VE kaydeder (oyun, dinleme, görsel öneri veya worksheet).',
+    description: "Generates AND saves material specific to a saved lesson's plan (game, listening, visual suggestion, or worksheet).",
     input_schema: {
       type: 'object',
       properties: {
-        lesson_id: { type: 'string', description: 'Materyalin üretileceği dersin id\'si (list_lessons/generate_lesson\'dan elde edilir)' },
-        material_type: { type: 'string', enum: ['GAME', 'LISTENING', 'SLIDE', 'WORKSHEET'], description: 'Üretilecek materyal tipi' },
-        game_type: { type: 'string', enum: ['wheel', 'matching', 'word_search'], description: 'material_type=GAME ise oyun türü (varsayılan: matching)' },
+        lesson_id: { type: 'string', description: "The id of the lesson to generate the material for (obtained from list_lessons/generate_lesson)" },
+        material_type: { type: 'string', enum: ['GAME', 'LISTENING', 'SLIDE', 'WORKSHEET'], description: 'Type of material to generate' },
+        game_type: { type: 'string', enum: ['wheel', 'matching', 'word_search'], description: 'Game type if material_type=GAME (default: matching)' },
       },
       required: ['lesson_id', 'material_type'],
     },
   },
   {
     name: 'delete_lesson',
-    description: 'Bir ders planını KALICI OLARAK siler. Yalnızca kullanıcı açıkça silme istediğinde çağır.',
+    description: 'PERMANENTLY deletes a lesson plan. Only call this when the user has explicitly asked to delete it.',
     input_schema: {
       type: 'object',
-      properties: { lesson_id: { type: 'string', description: 'Silinecek dersin id\'si' } },
+      properties: { lesson_id: { type: 'string', description: 'Id of the lesson to delete' } },
       required: ['lesson_id'],
     },
   },
   {
     name: 'delete_material',
-    description: 'Bir materyali KALICI OLARAK siler. Yalnızca kullanıcı açıkça silme istediğinde çağır.',
+    description: 'PERMANENTLY deletes a material. Only call this when the user has explicitly asked to delete it.',
     input_schema: {
       type: 'object',
-      properties: { material_id: { type: 'string', description: 'Silinecek materyalin id\'si' } },
+      properties: { material_id: { type: 'string', description: 'Id of the material to delete' } },
       required: ['material_id'],
     },
   },

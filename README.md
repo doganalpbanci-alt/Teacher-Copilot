@@ -16,6 +16,11 @@ HTML / CSS / vanilla JS tabanlı, modüler bir arayüz; veri katmanı **Supabase
 > materyal ürettirebilir, arayıp listeleyebilir, onay isteyerek silebilirsiniz. Agent motoru
 > **Anthropic Claude API** (varsayılan model **Claude Sonnet 5**) kullanır - daha derin/
 > yapılandırılmış içerik üretimi için bilinçli olarak seçildi (bkz. `apiKeyStore.js`).
+> Maliyet için: sistem promptları önbelleğe alınıyor (prompt caching), görev başına
+> "effort" seviyesi ayarlanıyor, tüm dahili talimatlar İngilizce'ye çevrildi (yalnızca
+> talimatlar - öğretmene giden ders içerikleri hâlâ Türkçe) ve dönem başı gibi büyük
+> hacimli üretimler için **📦 Toplu Üret** (Batch API, %50 indirimli, arka planda) modu
+> eklendi (bkz. "💸 Maliyet Optimizasyonları" bölümü).
 
 ---
 
@@ -151,6 +156,7 @@ materyal satırları gibi yoğun bileşenler tek sütuna sarar.
         │   ├── materialService.js
         │   ├── chatService.js # Ana Sayfa asistanının kalıcı sohbet geçmişi
         │   ├── apiKeyStore.js # Anthropic anahtarının localStorage katmanı (BYOK)
+        │   ├── batchService.js # 📦 Toplu Üret iş takibi (localStorage, batch id ⇄ üniteler)
         │   └── localStore.js
         ├── utils/
         │   ├── fileParser.js  # CSV/JSON ayrıştırma, sütun eşleme, pdf.js metin ayıklama
@@ -161,6 +167,7 @@ materyal satırları gibi yoğun bileşenler tek sütuna sarar.
             ├── materialGeneratorModal.js  # 🎮/🎧/📺/📝 materyal üretici modalı (sandbox'lı oyun önizleme)
             ├── agentThoughtStreamModal.js # 🧠 Canlı Ajan Akışı - pipeline'ın gerçek zamanlı log paneli
             ├── autonomousUnitPanel.js     # 🤖 Otonom Ünite Modu paneli (Ders Planla'nın 2. modu)
+            ├── bulkGeneratePanel.js       # 📦 Toplu Üret paneli (Ders Planla'nın 3. modu, Batch API)
             ├── lessonCard.js              # Zaman çizelgeli kart render'ı (Studio + Arşiv ortak)
             ├── lessonEditForm.js          # Arşivde satır içi düzenleme formu
             └── views/                      # homeView + 4 ana sekme
@@ -174,7 +181,7 @@ materyal satırları gibi yoğun bileşenler tek sütuna sarar.
 | --- | --- |
 | 🏠 **Ana Sayfa** | Kalıcı hafızalı, tool-calling destekli site asistanı ✅ - varsayılan açılış ekranı |
 | 📁 **Müfredat & MEB Kitapları** | CSV/JSON yıllık plan içe aktarma ✅ · **PDF yıllık plan → Yıllık Plan Ayrıştırıcı agent** ✅ · PDF'ten tarayıcı içi metin ayıklama (pdf.js) ✅ |
-| 🪄 **Ders Planla (AI Studio)** | **Tekli Ders**: form ✅ · canlı JSON üretimi ✅ · zaman çizelgeli kart ✅ · kaydet ✅ · 4 materyal alt-üreticisi ✅ · boş kelime listesinde oyun üretim uyarısı ✅ — **Otonom Ünite Modu**: 3 aşamalı Multi-Agent Pipeline ✅ · canlı ajan akışı ✅ · self-correction ✅ · önbellekleme ✅ · 🔁 zorla yeniden üretim ✅ · son görüntülenen bloğu hatırlama ✅ · **🎈 Playful Summer School modu (1-4. sınıf karma yaz okulu)** ✅ |
+| 🪄 **Ders Planla (AI Studio)** | **Tekli Ders**: form ✅ · canlı JSON üretimi ✅ · zaman çizelgeli kart ✅ · kaydet ✅ · 4 materyal alt-üreticisi ✅ · boş kelime listesinde oyun üretim uyarısı ✅ — **Otonom Ünite Modu**: 3 aşamalı Multi-Agent Pipeline ✅ · canlı ajan akışı ✅ · self-correction ✅ · önbellekleme ✅ · 🔁 zorla yeniden üretim ✅ · son görüntülenen bloğu hatırlama ✅ · **🎈 Playful Summer School modu (1-4. sınıf karma yaz okulu)** ✅ — **📦 Toplu Üret**: Batch API ile çok sayıda dersi %50 indirimli, arka planda üretme ✅ |
 | 📚 **Geçmiş Ders Arşivi** | Listeleme, filtre, arama, satır içi düzenleme, feedback + puanlama ✅ · **⬇️ tek ders / 📦 tüm dersler paketini .zip olarak indir** ✅ |
 | 🎮 **Hub Materyal Bağlantısı** | Materyal listesi + **👁️ Aç (oyun/sunum oynat, worksheet önizle+yazdır, dinleme metnini oku)** ✅ · payload üretimi + JSON dışa aktarım ✅ · satır silme ✅ · Hub API push ⏳ |
 
@@ -472,6 +479,34 @@ fonksiyon çağrılacağı) kasıtlı olarak `homeView.js`'te kalır, böylece `
 zaman `services/*.js`'e bağımlı olmaz (katman ayrımı korunur). Çok adımlı bir istek (örn. "ders
 üret, sonra ona bir oyun da üret") en fazla 6 ardışık araç çağrısı döngüsüyle sınırlıdır
 (sonsuz döngü/maliyet koruması).
+
+### 💸 Maliyet Optimizasyonları
+
+Hem tekli hem toplu üretimde token maliyetini düşürmek için dört değişiklik yapıldı:
+
+1. **Prompt caching** - Her `*_SYSTEM_PROMPT` (ders planı, slayt, worksheet, oyun, dinleme,
+   müfredat ayrıştırıcı, asistan) ve asistanın araç şeması (`ASSISTANT_TOOLS`) her çağrıda
+   BİREBİR AYNI metin olduğundan, Anthropic'in `cache_control: {type: "ephemeral"}` özelliğiyle
+   işaretlenip önbelleğe alınıyor - tekrar kullanımda bu bölüm normal fiyatın ~%10'una geliyor.
+2. **Effort ayarı** - Her çağrının `output_config.effort` seviyesi göreve göre ayarlandı:
+   derinlik/yaratıcılık gereken üretimler (ders planı/senaryosu, slayt tasarımı) varsayılan
+   ("high") seviyede kaldı; daha mekanik işler (müfredat bölme, pedagojik denetim/puanlama,
+   oyun/worksheet/dinleme üretimi, PDF ayrıştırma, asistan yönlendirmesi) "medium" veya "low"a
+   düşürülerek gereksiz "düşünme" token'ı harcanması önlendi.
+3. **İngilizce sistem promptları** - Modele giden TÜM talimat metinleri (kural listeleri, JSON
+   şemaları, örnekler) İngilizce'ye çevrildi - bu, her çağrıda gönderilen (ve önbellek boyutunu
+   belirleyen) girdi token sayısını azaltır. Önemli: bu yalnızca modele giden GÖRÜNMEZ talimatları
+   etkiler - öğretmene giden ders içerikleri (`teacher_script`, `distractor_analysis`,
+   `teacher_strategy_script` vb.) hâlâ TÜRKÇE üretiliyor, hiçbir kullanıcı deneyimi değişmedi.
+4. **📦 Toplu Üret (Batch API)** - Ders Planla sekmesinin üçüncü modu. Birden fazla dersi
+   Anthropic'in [Message Batches API](https://platform.claude.com/docs/en/build-with-claude/batch-processing)'i
+   ile TEK bir işte gönderir - normal fiyatın **yarısına** (%50 indirim) mal olur, karşılığında
+   anlık değildir (iş arka planda tamamlanır, dakikalar ile 24 saat arası sürebilir). Özellikle
+   dönem başında bir sınıfın tüm müfredatını tek seferde hazırlamak için tasarlandı ("📖
+   Müfredattan Doldur" butonu `curriculum_plans` tablosundaki üniteleri otomatik doldurur). Bu
+   modda Otonom Ünite Modu'ndaki 3 ajanlı öz-düzeltme döngüsü YOKTUR - her ders Tekli Ders'teki
+   gibi tek atımda üretilir; iş takibi (`services/batchService.js`, localStorage) sayesinde
+   sayfa yenilense/tarayıcı kapatılsa bile iş durumu ve içe aktarım kaydı kalıcıdır.
 
 ---
 

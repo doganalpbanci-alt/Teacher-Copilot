@@ -19,6 +19,7 @@ import {
   openWorksheetGeneratorModal,
 } from '../materialGeneratorModal.js';
 import { mountAutonomousUnitPanel } from '../autonomousUnitPanel.js';
+import { mountBulkGeneratePanel } from '../bulkGeneratePanel.js';
 import * as curriculum from '../../services/curriculumService.js';
 import * as lessons from '../../services/lessonService.js';
 
@@ -234,7 +235,9 @@ function initModeToggle(root) {
   const toggleButtons = [...root.querySelectorAll('#studio-mode-toggle [data-mode]')];
   const singleModeEl = qs('#studio-single-mode', root);
   const autoModeEl = qs('#studio-auto-mode', root);
+  const bulkModeEl = qs('#studio-bulk-mode', root);
   let autoMounted = false;
+  let bulkMounted = false;
 
   toggleButtons.forEach((button) =>
     button.addEventListener('click', () => switchMode(button.dataset.mode))
@@ -244,10 +247,15 @@ function initModeToggle(root) {
     toggleButtons.forEach((button) => button.classList.toggle('is-active', button.dataset.mode === mode));
     singleModeEl.hidden = mode !== 'single';
     autoModeEl.hidden = mode !== 'auto';
+    bulkModeEl.hidden = mode !== 'bulk';
 
     if (mode === 'auto' && !autoMounted) {
       autoMounted = true;
       mountAutonomousUnitPanel(autoModeEl);
+    }
+    if (mode === 'bulk' && !bulkMounted) {
+      bulkMounted = true;
+      mountBulkGeneratePanel(bulkModeEl);
     }
   }
 }
@@ -257,6 +265,7 @@ function template() {
     <div class="mode-toggle" id="studio-mode-toggle" role="tablist">
       <button class="mode-toggle__item is-active" type="button" data-mode="single" role="tab">🎯 Tekli Ders</button>
       <button class="mode-toggle__item" type="button" data-mode="auto" role="tab">🤖 Otonom Ünite Modu</button>
+      <button class="mode-toggle__item" type="button" data-mode="bulk" role="tab">📦 Toplu Üret</button>
     </div>
 
     <div id="studio-single-mode">
@@ -322,5 +331,6 @@ function template() {
     </div>
 
     <div id="studio-auto-mode" hidden></div>
+    <div id="studio-bulk-mode" hidden></div>
   `;
 }
